@@ -17,4 +17,7 @@ tests/**/.smoke-*
 tests/**/.bench-*
 tests/**/.p2-*
 tests/**/.phase2-*
+tests/**/.p3-*
+tests/**/.phase3-*
+tests/**/.verb-bench-models/
 docs/reports/screenshots/

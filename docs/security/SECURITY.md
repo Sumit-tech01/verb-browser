@@ -1,6 +1,6 @@
 # Security & Privacy Architecture — Verb.
 
-**Version:** 0.2 (Phase 2 Implemented)  
+**Version:** 0.3 (Phase 3 Implemented)  
 **Date:** 2026-12-16  
 **Status:** Release-Blocking Engineering Baseline  
 
@@ -65,3 +65,9 @@ Every `BrowserWindow` and `WebContentsView` MUST enforce:
 - **URL Redaction & Untrusted Import Validation:** `sanitizeHistoryUrl` strips fragments and OAuth/secret parameters; `parseBookmarksHtmlPreview` rejects unsafe schemes (`javascript:`, `file:`, `data:`) before import; `sanitizeUntrustedFilename` prevents download path traversal.
 - **Sanitized Reader Pipeline:** `@verb/reader-engine` sanitizes extracted `@mozilla/readability` HTML via a strict `sanitize-html` allowlist (`http`/`https` schemes only; `<script>`, `<iframe>`, and inline event attributes stripped).
 - **Explicit Crash Recovery & Privacy Guarantees:** Unclean shutdowns (`shutdown_clean = 0`) trigger an explicit New Tab recovery banner instead of blind form replay; Private browsing writes zero rows to `history_entries`, `download_records`, `site_permissions`, or `browser_sessions`. See [Phase 2 Security Review](./PHASE2_SECURITY_REVIEW.md).
+
+---
+
+## 7. Phase 3 Implemented Controls (`@verb/model-manager`, `@verb/ai-runtime`, Verb Pulse)
+- **Verified HTTPS Model Downloads:** Only curated Hugging Face HTTPS origins + allowlisted CDN redirect hosts are permitted; partial files require exact `downloadSizeBytes`, 4-byte `GGUF` magic bytes, and full streaming SHA-256 digest verification before atomic installation, with symlink and path-traversal defenses (`lstatSync` + `sanitizeUntrustedFilename`).
+- **Process & Endpoint Isolation:** Embedded `node-llama-cpp` inference runs exclusively inside an Electron `UtilityProcess` (`ai-worker.js`) with Zod-validated messaging; `OllamaProvider` blocks non-loopback endpoints (`UNTRUSTED_ENDPOINT`); Private Windows disable AI settings mutations and diagnostic prompts; structured browser action outputs remain strictly `proposalOnly: true`. See [Phase 3 Security Review](./PHASE3_SECURITY_REVIEW.md).

@@ -1112,6 +1112,9 @@ export class BrowserWindowController {
       case 'open_privacy_settings':
         this.win.webContents.send('verb:ui-panel', 'privacy');
         return { kind: 'command', message: 'Opened Privacy Center', openPanel: 'privacy' };
+      case 'open_pulse':
+        this.win.webContents.send('verb:ui-panel', 'pulse');
+        return { kind: 'command', message: 'Opened Verb Pulse', openPanel: 'pulse' };
     }
     return { kind: 'command' };
   }

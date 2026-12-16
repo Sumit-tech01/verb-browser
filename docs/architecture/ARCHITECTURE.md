@@ -1,6 +1,6 @@
 # System Architecture — Verb. Browser
 
-**Version:** 0.2 (Phase 2 Implemented)  
+**Version:** 0.3 (Phase 3 Implemented)  
 **Date:** 2026-12-16  
 
 ---
@@ -68,25 +68,27 @@ Verb uses a strict **multi-process privilege separation** built on Electron:
 verb-browser/
 ├── apps/
 │   ├── phase0-prototype/   # Phase 0 feasibility harness (kept for regression)
-│   └── desktop/            # Phase 1–2 Electron desktop app (main, preload, renderer)
-├── packages/               # Implemented Phase 1–2 foundation modules
-│   ├── shared-types/       # Domain types + Zod IPC schemas
+│   └── desktop/            # Phase 1–3 Electron desktop app (main, preload, renderer, worker/ai-worker)
+├── packages/               # Implemented Phase 1–3 modules
+│   ├── shared-types/       # Domain types + Zod IPC & structured-proposal schemas
 │   ├── security/           # URL validation, IPC sender guard, URL redaction, safe filenames
-│   ├── database/           # node:sqlite persistence, migrations, Netscape HTML bookmarks I/O
+│   ├── database/           # node:sqlite persistence (v1 + v2 migrations), Netscape HTML bookmarks I/O
 │   ├── reader-engine/      # @mozilla/readability + linkedom + sanitize-html article pipeline
+│   ├── model-manager/      # Curated Apache-2.0 registry, Verb Pulse hardware probe, SHA-256 downloader
+│   ├── ai-runtime/         # AiProvider abstraction, node-llama-cpp worker engine, Ollama loopback adapter
 │   ├── intent-engine/      # Tier 1 deterministic URL/search/command parser
 │   ├── tab-manager/        # Tabs, groups, pinning, search, closed stack, idle sleep logic
 │   ├── session-manager/    # Persistent/private partitions, permissions, downloads, basic tracker opt-in
 │   ├── browser-core/       # WebContentsView lifecycle, split view, zoom, find, fullscreen, lazy wake
 │   └── design-system/      # Carbon/Lime/Paper CSS tokens + reduced-motion support
 ├── docs/
-│   ├── architecture/       # ARCHITECTURE, DATABASE_SCHEMA, PROFILE_ISOLATION, SESSION_RESTORATION
+│   ├── architecture/       # ARCHITECTURE, DATABASE_SCHEMA, PROFILE_ISOLATION, SESSION_RESTORATION, AI_RUNTIME, MODEL_MANAGER, INFERENCE_WORKER, RESOURCE_MANAGEMENT
 │   ├── compatibility/      # Live auth & website media matrices
-│   ├── benchmarks/         # Phase 1 & Phase 2 baseline measurements
-│   ├── security/           # SECURITY.md & PHASE2_SECURITY_REVIEW.md
+│   ├── benchmarks/         # Phase 1, Phase 2 & Phase 3 baselines
+│   ├── security/           # SECURITY.md, PHASE2_SECURITY_REVIEW.md & PHASE3_SECURITY_REVIEW.md
 │   └── reports/            # Phase reports
 └── tests/
     ├── compatibility/      # Live Electron compat probe
-    └── end-to-end/         # Playwright desktop smoke, Phase 2 E2E, and benchmark suites
+    └── end-to-end/         # Playwright desktop smoke, Phase 2/3 E2E, and benchmark suites
 ```
-*(Remaining packages such as `ai-runtime`, `model-manager`, `agent-engine`, `voice-engine`, `memory-engine`, `workflow-engine`, and `apps/website` will be added progressively in Phases 3–11.)*
+*(Remaining packages such as `agent-engine`, `voice-engine`, `memory-engine`, `workflow-engine`, and `apps/website` will be added progressively in Phases 4–11.)*

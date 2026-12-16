@@ -17,6 +17,7 @@ const QUICK_COMMANDS = [
   { label: 'Show Downloads', input: 'show my downloads' },
   { label: 'Open Reader Mode', input: 'open reader mode' },
   { label: 'Split This Window', input: 'split this window' },
+  { label: 'Open Verb Pulse', input: 'open verb pulse' },
   { label: 'Open Privacy Center', input: 'open privacy settings' },
   { label: 'Restore Last Session', input: 'restore my last session' },
   { label: 'Switch to Vertical Tabs', input: 'use vertical tabs' },

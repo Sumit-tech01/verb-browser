@@ -82,3 +82,23 @@
 **Explicitly Remaining Gaps:**
 - Live Google/Gmail/GitHub/LinkedIn/Microsoft credentialed sign-ins remain **Pending** founder manual test participation.
 - Windows (`x64`/`ARM64`), Apple Silicon (`arm64`), and Linux (`AppImage`/`.deb`) builds/runtime tests remain **Untested** on this macOS Intel host.
+
+---
+
+## 5. Phase 3 Local AI & Verb Pulse Verification Log
+
+**Run Date:** 2026-12-16  
+**Environment:** macOS `26.7.3` (`darwin-x64`), Intel Core i7-9750H, 16 GB RAM, Electron `45.7.0` / Chromium `156.0.8078.129`, `node-llama-cpp@3.22.4` (`@node-llama-cpp/mac-x64`), Ollama `0.40.21` (`qwen3.5:2b` `Q8_0`).
+
+| Suite / Check | Outcome | Observed Evidence |
+| :--- | :--- | :--- |
+| Lint (`pnpm lint`) | **PASS (13/13)** | All 13 active workspace projects pass cleanly. |
+| TypeScript (`pnpm typecheck`) | **PASS (13/13)** | Strict TypeScript checks pass across all packages, main, preload, renderer, and `ai-worker`. |
+| Vitest Suites (`pnpm test`) | **PASS (42/42)** | `shared-types` (4), `security` (7), `database` (4, including Phase 2->3 v1->v2 upgrade & profile AI isolation), `reader-engine` (2), `intent-engine` (6), `tab-manager` (3), `session-manager` (3), `browser-core` (4), `model-manager` (3), `ai-runtime` (5, including worker crash recovery & live Ollama streaming/cancellation), `desktop` (1). |
+| Phase 0 Regression (`prototype:verify`) | **PASS (7/7)** | All 7 Phase 0 checks pass (`qwen3.5:2b` `38,137 ms`). |
+| Phase 1 Regression (`desktop-smoke.mjs`) | **PASS (6/6)** | Traditional browsing with AI off, `WebContentsView` isolation, themes, error handling, Private window cookie isolation. |
+| Phase 2 Regression (`phase2-e2e.mjs`) | **PASS (7/7)** | History/private exclusion, bookmarks safe HTML import, dual Split View, sanitized Reader Mode, profile/workspace isolation, downloads/Privacy Center, crash recovery. |
+| Phase 3 E2E (`phase3-e2e.mjs`) | **PASS (8/8)** | Browsing with AI off, hardware probe (`CPU only` honest readout), Setup Wizard skip, HTTPS download cancel & `.part` cleanup, embedded `Qwen2.5-0.5B Q4_K_M` live streaming (`25.2 tok/s`) concurrent with tab creation, clean unload, real `SIGKILL` `verb-ai-worker` (`PID 78292`) crash survival + recovery, Private window & path-traversal IPC lockdown. |
+| AI Benchmarks (`benchmark-phase3-ai.mjs`) | **MEASURED** | Verified 491 MB HTTPS download + SHA-256; Embedded `0.5B Q4_K_M` cold load `1,076 ms`, warm `21.5–21.7 tok/s`, cancellation `22 ms`; Ollama `qwen3.5:2b` `think: false` warm `457 ms` vs `think: true` cold `33,656 ms`. |
+| Browser Baseline (`benchmark-phase3-browser.mjs`) | **MEASURED** | Cold `1,408 ms`, Warm `1,471 ms`, Idle `322.7 MB` (`0%` CPU), 10 tabs `936.0 MB` -> `434.8 MB` after closing 9 tabs, Tab switch `10.6 ms`, Shutdown `472 ms`. |
+| Packaged Binary Probe (`pack:dir` -> `Verb.app`) | **PASS** | `Verb.app/Contents/MacOS/Verb` launched and embedded `node-llama-cpp` probed cleanly inside `UtilityProcess` without dev dependencies (`gpuBackend: false`, `supportsGpuOffloading: false`, 6 CPU math cores). |

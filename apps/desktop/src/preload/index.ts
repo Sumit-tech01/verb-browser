@@ -1,12 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ActivePanelId,
+  AiOperatingMode,
+  AiProviderId,
   BookmarkImportPreview,
   BookmarkItem,
   BookmarkFolder,
   BrowserWindowState,
   HomepageShortcut,
   HistoryEntry,
+  ModelDownloadState,
   ProfileRecord,
   ReaderArticle,
   ReaderSettings,
@@ -16,6 +19,7 @@ import type {
   TabLayoutMode,
   ThemeMode,
   PrivacySettings,
+  VerbPulseSnapshot,
   WorkspaceRecord,
 } from '@verb/shared-types';
 
@@ -175,10 +179,59 @@ export interface VerbBrowserAPI {
   clearOriginStorage: (origin: string) => Promise<{ ok: boolean }>;
   revokeSitePermission: (origin: string, permission: string) => Promise<{ ok: boolean }>;
 
+  // Phase 3: Verb Pulse & Local AI Runtime
+  getPulseSnapshot: () => Promise<VerbPulseSnapshot>;
+  refreshPulseHardware: () => Promise<VerbPulseSnapshot>;
+  updateAiSettings: (patch: {
+    aiEnabled?: boolean;
+    setupCompleted?: boolean;
+    setupSkipped?: boolean;
+    selectedProvider?: AiProviderId;
+    selectedModelId?: string | null;
+    operatingMode?: AiOperatingMode;
+    customContextLength?: number | null;
+    customMaxOutputTokens?: number | null;
+    customCpuThreads?: number | null;
+    enableThinking?: boolean;
+  }) => Promise<VerbPulseSnapshot>;
+  startModelDownload: (modelId: string) => Promise<{
+    download: ModelDownloadState;
+    snapshot: VerbPulseSnapshot;
+  }>;
+  controlModelDownload: (
+    downloadId: string,
+    action: 'pause' | 'resume' | 'cancel' | 'retry' | 'dismiss'
+  ) => Promise<{ ok: boolean; snapshot: VerbPulseSnapshot }>;
+  loadAiModel: (
+    modelId: string,
+    provider?: AiProviderId
+  ) => Promise<{ loadMs: number; snapshot: VerbPulseSnapshot }>;
+  unloadAiModel: () => Promise<VerbPulseSnapshot>;
+  deleteAiModel: (modelId: string) => Promise<{ deleted: boolean; snapshot: VerbPulseSnapshot }>;
+  startDiagnosticPrompt: (input: {
+    prompt: string;
+    modelId?: string;
+    provider?: AiProviderId;
+    structuredMode?: 'text' | 'intent' | 'summary' | 'extraction' | 'action_proposal' | 'task_plan';
+  }) => Promise<{ requestId: string }>;
+  cancelDiagnosticPrompt: (requestId: string) => Promise<{ ok: boolean }>;
+
   // Events
   onStateChanged: (cb: (state: BrowserWindowState) => void) => () => void;
   onUiFocus: (cb: (target: 'intent' | 'find' | 'palette') => void) => () => void;
   onOpenPanel: (cb: (panel: ActivePanelId) => void) => () => void;
+  onPulseSnapshot: (cb: (snapshot: VerbPulseSnapshot) => void) => () => void;
+  onDiagnosticChunk: (
+    cb: (chunk: {
+      requestId: string;
+      phase: 'delta' | 'done' | 'error' | 'cancelled';
+      delta?: string;
+      fullText?: string;
+      structuredJson?: unknown;
+      stats?: VerbPulseSnapshot['runtimeStatus']['lastStats'];
+      error?: string;
+    }) => void
+  ) => () => void;
 }
 
 const api: VerbBrowserAPI = {
@@ -269,6 +322,20 @@ const api: VerbBrowserAPI = {
   revokeSitePermission: (origin, permission) =>
     ipcRenderer.invoke('verb:privacy:revoke-permission', { origin, permission }),
 
+  getPulseSnapshot: () => ipcRenderer.invoke('verb:pulse:snapshot'),
+  refreshPulseHardware: () => ipcRenderer.invoke('verb:pulse:refresh-hardware'),
+  updateAiSettings: (patch) => ipcRenderer.invoke('verb:pulse:update-settings', patch),
+  startModelDownload: (modelId) => ipcRenderer.invoke('verb:pulse:download-start', { modelId }),
+  controlModelDownload: (downloadId, action) =>
+    ipcRenderer.invoke('verb:pulse:download-action', { downloadId, action }),
+  loadAiModel: (modelId, provider) =>
+    ipcRenderer.invoke('verb:pulse:model-load', { modelId, provider }),
+  unloadAiModel: () => ipcRenderer.invoke('verb:pulse:model-unload'),
+  deleteAiModel: (modelId) => ipcRenderer.invoke('verb:pulse:model-delete', { modelId }),
+  startDiagnosticPrompt: (input) => ipcRenderer.invoke('verb:pulse:diag-start', input),
+  cancelDiagnosticPrompt: (requestId) =>
+    ipcRenderer.invoke('verb:pulse:diag-cancel', { requestId }),
+
   onStateChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, state: BrowserWindowState) => cb(state);
     ipcRenderer.on('verb:state', listener);
@@ -284,6 +351,19 @@ const api: VerbBrowserAPI = {
     const listener = (_e: Electron.IpcRendererEvent, panel: ActivePanelId) => cb(panel);
     ipcRenderer.on('verb:ui-panel', listener);
     return () => ipcRenderer.removeListener('verb:ui-panel', listener);
+  },
+  onPulseSnapshot: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, snap: VerbPulseSnapshot) => cb(snap);
+    ipcRenderer.on('verb:pulse:snapshot', listener);
+    return () => ipcRenderer.removeListener('verb:pulse:snapshot', listener);
+  },
+  onDiagnosticChunk: (cb) => {
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      chunk: Parameters<Parameters<VerbBrowserAPI['onDiagnosticChunk']>[0]>[0]
+    ) => cb(chunk);
+    ipcRenderer.on('verb:pulse:diag-chunk', listener);
+    return () => ipcRenderer.removeListener('verb:pulse:diag-chunk', listener);
   },
 };
 

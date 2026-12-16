@@ -110,6 +110,11 @@ const COMMAND_PATTERNS: Array<{ pattern: RegExp; command: DeterministicCommandTy
     command: 'open_privacy_settings',
     label: 'Open privacy settings',
   },
+  {
+    pattern: /^(?:open\s+|show\s+)?(?:verb\s+)?(?:pulse|model\s+manager|ai\s+(?:settings|setup|models))$/i,
+    command: 'open_pulse',
+    label: 'Open Verb Pulse',
+  },
 ];
 
 const NAMED_WORKSPACE_SWITCH_RE =

@@ -3,10 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { VerbDatabase } from './database.js';
-import { rollbackLastMigration, runMigrations } from './migrations.js';
+import { MIGRATIONS, rollbackLastMigration, runMigrations } from './migrations.js';
 
 describe('@verb/database', () => {
-  it('initializes all 14 tables, runs migrations, supports rollback & backup', () => {
+  it('initializes all 19 tables across v1+v2, supports rollback, backup & Phase 2 upgrade', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verb-db-test-'));
     const dbPath = path.join(tmpDir, 'verb.sqlite');
     const backupPath = path.join(tmpDir, 'verb-backup.sqlite');
@@ -15,7 +15,7 @@ describe('@verb/database', () => {
       const vdb = new VerbDatabase(dbPath);
       const res = vdb.init();
       expect(res.integrityOk).toBe(true);
-      expect(res.appliedMigrations).toEqual([1]);
+      expect(res.appliedMigrations).toEqual([1, 2]);
 
       const tables = vdb.db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -36,6 +36,11 @@ describe('@verb/database', () => {
         'site_permissions',
         'settings',
         'schema_migrations',
+        'model_registry',
+        'installed_models',
+        'model_downloads',
+        'ai_performance_profiles',
+        'ai_runtime_settings',
       ]) {
         expect(names).toContain(expected);
       }
@@ -43,9 +48,29 @@ describe('@verb/database', () => {
       vdb.backupTo(backupPath);
       expect(fs.existsSync(backupPath)).toBe(true);
 
-      // Test migration rollback & re-apply cleanly
-      expect(rollbackLastMigration(vdb.db)).toBe(1);
-      expect(runMigrations(vdb.db)).toEqual([1]);
+      // Test Phase 3 v2 rollback & re-apply cleanly while preserving v1 tables
+      expect(rollbackLastMigration(vdb.db)).toBe(2);
+      expect(runMigrations(vdb.db)).toEqual([2]);
+
+      // Simulate upgrading a Phase 2 v1-only database without data loss
+      const upgradePath = path.join(tmpDir, 'phase2-upgrade.sqlite');
+      const v1Only = new VerbDatabase(upgradePath);
+      runMigrations(v1Only.db, [MIGRATIONS[0]!]);
+      v1Only.db
+        .prepare('INSERT INTO profiles (id, name, color, icon, partition, is_default, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
+        .run('prof-p2', 'Personal', '#A3E635', 'user', 'persist:verb-default', Date.now());
+      v1Only.db
+        .prepare('INSERT INTO bookmarks (id, profile_id, folder_id, title, url, favicon_url, position, created_at) VALUES (?, ?, NULL, ?, ?, NULL, 0, ?)')
+        .run('bm-p2', 'prof-p2', 'GitHub', 'https://github.com/', Date.now());
+      v1Only.close();
+
+      const upgraded = new VerbDatabase(upgradePath);
+      const upRes = upgraded.init();
+      expect(upRes.appliedMigrations).toEqual([2]);
+      expect(upgraded.listBookmarks('prof-p2')).toHaveLength(1);
+      expect(upgraded.listAiPerformanceProfiles()).toHaveLength(3);
+      upgraded.close();
+
       vdb.close();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -173,6 +198,50 @@ describe('@verb/database', () => {
     expect(histHits).toHaveLength(1);
     expect(bookmarkSearchMs).toBeLessThan(250);
     expect(historySearchMs).toBeLessThan(250);
+    vdb.close();
+  });
+
+  it('keeps installed models machine-shared while isolating AI runtime settings per profile', () => {
+    const vdb = new VerbDatabase(':memory:');
+    vdb.init();
+    const personal = vdb.listProfiles()[0]!;
+    const work = vdb.createProfile({ name: 'Work', color: '#38BDF8', icon: 'briefcase' });
+
+    vdb.upsertInstalledModel({
+      id: 'qwen2.5-0.5b-instruct-q4_k_m',
+      registryId: 'qwen2.5-0.5b-instruct-q4_k_m',
+      provider: 'embedded',
+      displayName: 'Qwen2.5 0.5B Instruct (Q4_K_M)',
+      family: 'qwen2.5',
+      parameterCount: '0.5B',
+      quantization: 'Q4_K_M',
+      format: 'gguf',
+      filePath: '/tmp/models/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+      sizeBytes: 491400032,
+      sha256: '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
+      license: 'Apache-2.0',
+      contextLength: 32768,
+      capabilities: ['chat', 'summarization', 'structured_json'],
+      installedAt: Date.now(),
+      lastUsedAt: null,
+    });
+
+    expect(vdb.listInstalledModels()).toHaveLength(1);
+
+    vdb.updateAiRuntimeSettings(personal.id, {
+      aiEnabled: true,
+      operatingMode: 'performance',
+      selectedModelId: 'qwen2.5-0.5b-instruct-q4_k_m',
+    });
+
+    const pSettings = vdb.getAiRuntimeSettings(personal.id);
+    const wSettings = vdb.getAiRuntimeSettings(work.id);
+    expect(pSettings.aiEnabled).toBe(true);
+    expect(pSettings.operatingMode).toBe('performance');
+    expect(wSettings.aiEnabled).toBe(false);
+    expect(wSettings.operatingMode).toBe('balanced');
+    expect(wSettings.selectedModelId).toBeNull();
+
     vdb.close();
   });
 });

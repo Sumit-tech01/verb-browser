@@ -6,6 +6,9 @@ import {
   ProfileCreateSchema,
   BookmarkCreateSchema,
   SplitRatioSchema,
+  AiDiagnosticPromptSchema,
+  AiUpdateSettingsSchema,
+  StructuredBrowserActionProposalSchema,
 } from './index.js';
 
 describe('@verb/shared-types IPC schemas', () => {
@@ -33,5 +36,30 @@ describe('@verb/shared-types IPC schemas', () => {
     expect(BookmarkCreateSchema.safeParse({ title: 'MDN', url: 'https://developer.mozilla.org' }).success).toBe(true);
     expect(SplitRatioSchema.safeParse({ ratio: 0.5 }).success).toBe(true);
     expect(SplitRatioSchema.safeParse({ ratio: 0.99 }).success).toBe(false);
+  });
+
+  it('validates Phase 3 AI IPC and proposal-only structured output schemas', () => {
+    expect(AiUpdateSettingsSchema.safeParse({ operatingMode: 'eco', aiEnabled: true }).success).toBe(true);
+    expect(AiUpdateSettingsSchema.safeParse({ customContextLength: 999999 }).success).toBe(false);
+    expect(AiDiagnosticPromptSchema.safeParse({ prompt: 'Explain CPU cache', structuredMode: 'text' }).success).toBe(true);
+    expect(AiDiagnosticPromptSchema.safeParse({ prompt: '   ' }).success).toBe(false);
+
+    expect(
+      StructuredBrowserActionProposalSchema.safeParse({
+        proposalOnly: true,
+        tool: 'navigate',
+        args: { url: 'https://example.com' },
+        rationale: 'Navigate per user request',
+      }).success
+    ).toBe(true);
+    // Reject unauthorized eval or non-proposal claim
+    expect(
+      StructuredBrowserActionProposalSchema.safeParse({
+        proposalOnly: false,
+        tool: 'executeJs',
+        args: {},
+        rationale: 'hack',
+      }).success
+    ).toBe(false);
   });
 });

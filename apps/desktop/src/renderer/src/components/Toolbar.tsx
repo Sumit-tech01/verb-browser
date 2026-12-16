@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -306,6 +307,16 @@ export function Toolbar({
           aria-label="Downloads"
         >
           <Download className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenPanel('pulse')}
+          className="h-7 w-7 inline-flex items-center justify-center rounded-md hover:bg-[var(--verb-surface-elevated)] text-[var(--verb-text-muted)] hover:text-[#A3E635]"
+          title="Verb Pulse (Local AI & Model Center)"
+          aria-label="Verb Pulse"
+        >
+          <Activity className="w-4 h-4" />
         </button>
 
         <button

@@ -5,6 +5,11 @@ import path from 'node:path';
 import { sanitizeHistoryUrl, validateWebUrl } from '@verb/security';
 import {
   VERB_NEWTAB_URL,
+  type AiCapability,
+  type AiOperatingMode,
+  type AiPerformanceProfileConfig,
+  type AiProviderId,
+  type AiRuntimeSettings,
   type BookmarkFolder,
   type BookmarkImportPreview,
   type BookmarkItem,
@@ -12,6 +17,9 @@ import {
   type DownloadItemSnapshot,
   type HomepageShortcut,
   type HistoryEntry,
+  type InstalledModelRecord,
+  type ModelDownloadState,
+  type ModelRegistryEntry,
   type ProfileRecord,
   type SitePermissionRecord,
   type SplitViewState,
@@ -64,6 +72,51 @@ const DEFAULT_SPACES_TEMPLATE = [
   { name: 'Development', color: '#A78BFA', icon: 'code' },
   { name: 'Research', color: '#FBBF24', icon: 'compass' },
   { name: 'Career', color: '#FB7185', icon: 'briefcase' },
+];
+
+const DEFAULT_AI_PERFORMANCE_PROFILES: AiPerformanceProfileConfig[] = [
+  {
+    id: 'eco',
+    label: 'Eco Mode',
+    description: 'Lower RAM/CPU load, 2048 context, quick idle unload after 2 min.',
+    maxConcurrent: 1,
+    contextLength: 2048,
+    maxOutputTokens: 256,
+    cpuThreads: 4,
+    gpuLayers: 'auto',
+    idleUnloadMinutes: 2,
+    keepAliveSeconds: 120,
+    enableThinking: false,
+    memoryBudgetMB: 1536,
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced Mode',
+    description: 'Adaptive CPU/GPU resource limits, 4096 context, 5 min idle unload.',
+    maxConcurrent: 1,
+    contextLength: 4096,
+    maxOutputTokens: 512,
+    cpuThreads: 6,
+    gpuLayers: 'auto',
+    idleUnloadMinutes: 5,
+    keepAliveSeconds: 300,
+    enableThinking: false,
+    memoryBudgetMB: 3072,
+  },
+  {
+    id: 'performance',
+    label: 'Performance Mode',
+    description: 'Higher thread/context budget (8192) and 15 min warm retention.',
+    maxConcurrent: 1,
+    contextLength: 8192,
+    maxOutputTokens: 1024,
+    cpuThreads: 8,
+    gpuLayers: 'auto',
+    idleUnloadMinutes: 15,
+    keepAliveSeconds: 900,
+    enableThinking: false,
+    memoryBudgetMB: 6144,
+  },
 ];
 
 export class VerbDatabase {
@@ -133,19 +186,32 @@ export class VerbDatabase {
 
   private seedDefaultsIfEmpty(): void {
     const countRow = this.db.prepare('SELECT COUNT(*) as cnt FROM profiles').get() as { cnt: number };
-    if (countRow.cnt > 0) return;
+    if (countRow.cnt === 0) {
+      this.runInTransaction(() => {
+        const now = Date.now();
+        const defaultProfileId = 'prof-personal';
+        this.db
+          .prepare(
+            'INSERT INTO profiles (id, name, color, icon, partition, is_default, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
+          )
+          .run(defaultProfileId, 'Personal', '#A3E635', 'user', 'persist:verb-default', now);
 
-    this.runInTransaction(() => {
+        this.seedDefaultWorkspaces(defaultProfileId, now);
+      });
+    }
+
+    const perfCount = this.db
+      .prepare('SELECT COUNT(*) as cnt FROM ai_performance_profiles')
+      .get() as { cnt: number };
+    if (perfCount.cnt === 0) {
+      const insertPerf = this.db.prepare(
+        'INSERT OR IGNORE INTO ai_performance_profiles (id, label, description, config_json, updated_at) VALUES (?, ?, ?, ?, ?)'
+      );
       const now = Date.now();
-      const defaultProfileId = 'prof-personal';
-      this.db
-        .prepare(
-          'INSERT INTO profiles (id, name, color, icon, partition, is_default, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
-        )
-        .run(defaultProfileId, 'Personal', '#A3E635', 'user', 'persist:verb-default', now);
-
-      this.seedDefaultWorkspaces(defaultProfileId, now);
-    });
+      for (const p of DEFAULT_AI_PERFORMANCE_PROFILES) {
+        insertPerf.run(p.id, p.label, p.description, JSON.stringify(p), now);
+      }
+    }
   }
 
   private seedDefaultWorkspaces(profileId: string, now = Date.now()): void {
@@ -1162,6 +1228,308 @@ export class VerbDatabase {
 
   saveProfileSettings(profileId: string, settings: BrowserSettings): void {
     this.setSetting(profileId, 'browser_settings', settings);
+  }
+
+  // ==================== PHASE 3: LOCAL AI & VERB PULSE ====================
+
+  syncModelRegistry(entries: ModelRegistryEntry[]): void {
+    this.runInTransaction(() => {
+      const stmt = this.db.prepare(
+        `INSERT INTO model_registry (id, manifest_json, verified_date, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           manifest_json = excluded.manifest_json,
+           verified_date = excluded.verified_date,
+           updated_at = excluded.updated_at`
+      );
+      const now = Date.now();
+      for (const e of entries) {
+        stmt.run(e.id, JSON.stringify(e), e.verifiedDate, now);
+      }
+    });
+  }
+
+  listModelRegistry(): ModelRegistryEntry[] {
+    const rows = this.db
+      .prepare('SELECT manifest_json FROM model_registry ORDER BY id ASC')
+      .all() as Array<{ manifest_json: string }>;
+    return rows
+      .map((r) => safeParseJson<ModelRegistryEntry | null>(r.manifest_json, null))
+      .filter((x): x is ModelRegistryEntry => Boolean(x));
+  }
+
+  upsertInstalledModel(model: InstalledModelRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO installed_models (
+           id, registry_id, provider, display_name, family, parameter_count,
+           quantization, format, file_path, size_bytes, sha256, license,
+           context_length, capabilities_json, installed_at, last_used_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           registry_id = excluded.registry_id,
+           provider = excluded.provider,
+           display_name = excluded.display_name,
+           family = excluded.family,
+           parameter_count = excluded.parameter_count,
+           quantization = excluded.quantization,
+           format = excluded.format,
+           file_path = excluded.file_path,
+           size_bytes = excluded.size_bytes,
+           sha256 = excluded.sha256,
+           license = excluded.license,
+           context_length = excluded.context_length,
+           capabilities_json = excluded.capabilities_json,
+           installed_at = excluded.installed_at,
+           last_used_at = excluded.last_used_at`
+      )
+      .run(
+        model.id,
+        model.registryId,
+        model.provider,
+        model.displayName,
+        model.family,
+        model.parameterCount,
+        model.quantization,
+        model.format,
+        model.filePath,
+        model.sizeBytes,
+        model.sha256,
+        model.license,
+        model.contextLength,
+        JSON.stringify(model.capabilities),
+        model.installedAt,
+        model.lastUsedAt
+      );
+  }
+
+  listInstalledModels(): InstalledModelRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM installed_models ORDER BY installed_at DESC')
+      .all() as Array<{
+      id: string;
+      registry_id: string | null;
+      provider: AiProviderId;
+      display_name: string;
+      family: string;
+      parameter_count: string;
+      quantization: string;
+      format: string;
+      file_path: string;
+      size_bytes: number;
+      sha256: string;
+      license: string;
+      context_length: number;
+      capabilities_json: string;
+      installed_at: number;
+      last_used_at: number | null;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      registryId: r.registry_id,
+      provider: r.provider,
+      displayName: r.display_name,
+      family: r.family,
+      parameterCount: r.parameter_count,
+      quantization: r.quantization,
+      format: r.format,
+      filePath: r.file_path,
+      sizeBytes: r.size_bytes,
+      sha256: r.sha256,
+      license: r.license,
+      contextLength: r.context_length,
+      capabilities: safeParseJson<AiCapability[]>(r.capabilities_json, ['chat']),
+      installedAt: r.installed_at,
+      lastUsedAt: r.last_used_at,
+    }));
+  }
+
+  getInstalledModel(id: string): InstalledModelRecord | null {
+    return this.listInstalledModels().find((m) => m.id === id) ?? null;
+  }
+
+  touchInstalledModelLastUsed(id: string): void {
+    this.db.prepare('UPDATE installed_models SET last_used_at = ? WHERE id = ?').run(Date.now(), id);
+  }
+
+  deleteInstalledModel(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM installed_models WHERE id = ?').run(id);
+    return res.changes > 0;
+  }
+
+  upsertModelDownload(dl: ModelDownloadState): void {
+    this.db
+      .prepare(
+        `INSERT INTO model_downloads (
+           id, model_id, display_name, source_url, dest_path, total_bytes,
+           received_bytes, status, error, started_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           total_bytes = excluded.total_bytes,
+           received_bytes = excluded.received_bytes,
+           status = excluded.status,
+           error = excluded.error,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        dl.id,
+        dl.modelId,
+        dl.displayName,
+        dl.sourceUrl,
+        dl.destPath,
+        dl.totalBytes,
+        dl.receivedBytes,
+        dl.status,
+        dl.error,
+        dl.startedAt,
+        dl.updatedAt
+      );
+  }
+
+  listModelDownloads(): ModelDownloadState[] {
+    const rows = this.db
+      .prepare('SELECT * FROM model_downloads ORDER BY updated_at DESC LIMIT 50')
+      .all() as Array<{
+      id: string;
+      model_id: string;
+      display_name: string;
+      source_url: string;
+      dest_path: string;
+      total_bytes: number;
+      received_bytes: number;
+      status: ModelDownloadState['status'];
+      error: string | null;
+      started_at: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      modelId: r.model_id,
+      displayName: r.display_name,
+      sourceUrl: r.source_url,
+      destPath: r.dest_path,
+      totalBytes: r.total_bytes,
+      receivedBytes: r.received_bytes,
+      speedBytesPerSec: 0,
+      etaSeconds: null,
+      status: r.status,
+      error: r.error,
+      startedAt: r.started_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  deleteModelDownload(id: string): boolean {
+    return this.db.prepare('DELETE FROM model_downloads WHERE id = ?').run(id).changes > 0;
+  }
+
+  listAiPerformanceProfiles(): AiPerformanceProfileConfig[] {
+    const rows = this.db
+      .prepare('SELECT config_json FROM ai_performance_profiles ORDER BY id ASC')
+      .all() as Array<{ config_json: string }>;
+    const parsed = rows
+      .map((r) => safeParseJson<AiPerformanceProfileConfig | null>(r.config_json, null))
+      .filter((x): x is AiPerformanceProfileConfig => Boolean(x));
+    return parsed.length > 0 ? parsed : DEFAULT_AI_PERFORMANCE_PROFILES;
+  }
+
+  getAiRuntimeSettings(profileId: string): AiRuntimeSettings {
+    const row = this.db
+      .prepare('SELECT * FROM ai_runtime_settings WHERE profile_id = ?')
+      .get(profileId) as
+      | {
+          profile_id: string;
+          ai_enabled: number;
+          setup_completed: number;
+          setup_skipped: number;
+          selected_provider: AiProviderId;
+          selected_model_id: string | null;
+          operating_mode: AiOperatingMode;
+          custom_context_length: number | null;
+          custom_max_output_tokens: number | null;
+          custom_cpu_threads: number | null;
+          enable_thinking: number;
+          updated_at: number;
+        }
+      | undefined;
+    if (!row) {
+      return {
+        profileId,
+        aiEnabled: false,
+        setupCompleted: false,
+        setupSkipped: false,
+        selectedProvider: 'embedded',
+        selectedModelId: null,
+        operatingMode: 'balanced',
+        customContextLength: null,
+        customMaxOutputTokens: null,
+        customCpuThreads: null,
+        enableThinking: false,
+        updatedAt: Date.now(),
+      };
+    }
+    return {
+      profileId: row.profile_id,
+      aiEnabled: Boolean(row.ai_enabled),
+      setupCompleted: Boolean(row.setup_completed),
+      setupSkipped: Boolean(row.setup_skipped),
+      selectedProvider: row.selected_provider,
+      selectedModelId: row.selected_model_id,
+      operatingMode: row.operating_mode,
+      customContextLength: row.custom_context_length,
+      customMaxOutputTokens: row.custom_max_output_tokens,
+      customCpuThreads: row.custom_cpu_threads,
+      enableThinking: Boolean(row.enable_thinking),
+      updatedAt: row.updated_at,
+    };
+  }
+
+  updateAiRuntimeSettings(
+    profileId: string,
+    patch: Partial<Omit<AiRuntimeSettings, 'profileId' | 'updatedAt'>>
+  ): AiRuntimeSettings {
+    const current = this.getAiRuntimeSettings(profileId);
+    const next: AiRuntimeSettings = {
+      ...current,
+      ...patch,
+      profileId,
+      updatedAt: Date.now(),
+    };
+    this.db
+      .prepare(
+        `INSERT INTO ai_runtime_settings (
+           profile_id, ai_enabled, setup_completed, setup_skipped, selected_provider,
+           selected_model_id, operating_mode, custom_context_length, custom_max_output_tokens,
+           custom_cpu_threads, enable_thinking, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(profile_id) DO UPDATE SET
+           ai_enabled = excluded.ai_enabled,
+           setup_completed = excluded.setup_completed,
+           setup_skipped = excluded.setup_skipped,
+           selected_provider = excluded.selected_provider,
+           selected_model_id = excluded.selected_model_id,
+           operating_mode = excluded.operating_mode,
+           custom_context_length = excluded.custom_context_length,
+           custom_max_output_tokens = excluded.custom_max_output_tokens,
+           custom_cpu_threads = excluded.custom_cpu_threads,
+           enable_thinking = excluded.enable_thinking,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        profileId,
+        next.aiEnabled ? 1 : 0,
+        next.setupCompleted ? 1 : 0,
+        next.setupSkipped ? 1 : 0,
+        next.selectedProvider,
+        next.selectedModelId,
+        next.operatingMode,
+        next.customContextLength,
+        next.customMaxOutputTokens,
+        next.customCpuThreads,
+        next.enableThinking ? 1 : 0,
+        next.updatedAt
+      );
+    return next;
   }
 }
 

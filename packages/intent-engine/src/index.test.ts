@@ -42,6 +42,7 @@ describe('@verb/intent-engine Tier 1', () => {
       ['Split this window', 'split_window'],
       ['Restore my last session', 'restore_session'],
       ['Open privacy settings', 'open_privacy_settings'],
+      ['Open verb pulse', 'open_pulse'],
     ];
 
     for (const [input, expectedCmd, expectedTarget] of cases) {

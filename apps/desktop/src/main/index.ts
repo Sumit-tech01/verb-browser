@@ -6,6 +6,11 @@ import { VerbDatabase } from '@verb/database';
 import { isTrustedChromeSender, sanitizeUntrustedFilename } from '@verb/security';
 import { SessionManager } from '@verb/session-manager';
 import {
+  AiDiagnosticPromptSchema,
+  AiDownloadActionSchema,
+  AiModelIdSchema,
+  AiRequestIdSchema,
+  AiUpdateSettingsSchema,
   AssignGroupInputSchema,
   BookmarkCreateSchema,
   BookmarkFolderCreateSchema,
@@ -44,6 +49,7 @@ import {
 } from '@verb/shared-types';
 import { BrowserWindowController, resolveDesktopPaths } from './browser-controller.js';
 import { SettingsStore } from './settings-store.js';
+import { VerbPulseService } from './ai-service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -54,7 +60,19 @@ if (process.env.VERB_USER_DATA_DIR) {
 const controllers = new Map<number, BrowserWindowController>();
 let db: VerbDatabase;
 let settingsStore: SettingsStore;
+let pulseService: VerbPulseService;
 const sessionManager = new SessionManager();
+
+function broadcastPulseToAll(): void {
+  if (!pulseService) return;
+  for (const ctrl of controllers.values()) {
+    if (ctrl.win.isDestroyed()) continue;
+    ctrl.win.webContents.send(
+      'verb:pulse:snapshot',
+      pulseService.getSnapshot(ctrl.getActiveProfileId())
+    );
+  }
+}
 
 function resolveTrustedController(event: Electron.IpcMainInvokeEvent): BrowserWindowController {
   for (const ctrl of controllers.values()) {
@@ -631,6 +649,72 @@ function registerIpcHandlers(): void {
     ctrl.broadcastState();
     return { ok: revoked };
   });
+
+  // ---- Phase 3: Verb Pulse & Local AI Runtime ----
+  ipcMain.handle('verb:pulse:snapshot', (event) => {
+    const ctrl = resolveTrustedController(event);
+    return pulseService.getSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:pulse:refresh-hardware', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    await pulseService.refreshHardware();
+    return pulseService.getSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:pulse:update-settings', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const patch = AiUpdateSettingsSchema.parse(raw);
+    await pulseService.updateSettings(ctrl.getActiveProfileId(), ctrl.isPrivateWindow, patch);
+    return pulseService.getSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:pulse:download-start', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { modelId } = AiModelIdSchema.parse(raw);
+    const dl = await pulseService.startModelDownload(modelId);
+    return { download: dl, snapshot: pulseService.getSnapshot(ctrl.getActiveProfileId()) };
+  });
+  ipcMain.handle('verb:pulse:download-action', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { downloadId, action } = AiDownloadActionSchema.parse(raw);
+    const res = await pulseService.controlDownload(downloadId, action);
+    return { ok: res.ok, snapshot: pulseService.getSnapshot(ctrl.getActiveProfileId()) };
+  });
+  ipcMain.handle('verb:pulse:model-load', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { modelId, provider } = AiModelIdSchema.parse(raw);
+    const res = await pulseService.loadModel(ctrl.getActiveProfileId(), modelId, provider);
+    return { loadMs: res.loadMs, snapshot: pulseService.getSnapshot(ctrl.getActiveProfileId()) };
+  });
+  ipcMain.handle('verb:pulse:model-unload', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    await pulseService.unloadModel();
+    return pulseService.getSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:pulse:model-delete', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { modelId } = AiModelIdSchema.parse(raw);
+    const deleted = await pulseService.deleteInstalledModel(ctrl.getActiveProfileId(), modelId);
+    return { deleted, snapshot: pulseService.getSnapshot(ctrl.getActiveProfileId()) };
+  });
+  ipcMain.handle('verb:pulse:diag-start', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AiDiagnosticPromptSchema.parse(raw);
+    return await pulseService.runDiagnosticPrompt(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      input,
+      (chunk) => {
+        if (!ctrl.win.isDestroyed()) {
+          ctrl.win.webContents.send('verb:pulse:diag-chunk', chunk);
+        }
+      }
+    );
+  });
+  ipcMain.handle('verb:pulse:diag-cancel', async (event, raw) => {
+    resolveTrustedController(event);
+    const { requestId } = AiRequestIdSchema.parse(raw);
+    await pulseService.cancelDiagnostic(requestId);
+    return { ok: true };
+  });
 }
 
 app.whenReady().then(() => {
@@ -638,6 +722,11 @@ app.whenReady().then(() => {
   db = new VerbDatabase(dbPath);
   db.init();
   settingsStore = new SettingsStore(db, app.getPath('downloads'));
+  pulseService = new VerbPulseService(
+    db,
+    path.join(__dirname, 'ai-worker.js'),
+    broadcastPulseToAll
+  );
 
   registerApplicationMenu();
   registerIpcHandlers();
@@ -663,6 +752,7 @@ app.on('will-quit', () => {
   for (const ctrl of controllers.values()) {
     ctrl.dispose();
   }
+  void pulseService?.dispose();
   db?.close();
 });
 

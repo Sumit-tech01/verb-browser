@@ -242,6 +242,7 @@ export type ActivePanelId =
   | 'profiles'
   | 'spaces'
   | 'privacy'
+  | 'pulse'
   | 'settings';
 
 export interface BrowserWindowState {
@@ -314,7 +315,8 @@ export type DeterministicCommandType =
   | 'split_window'
   | 'close_split'
   | 'restore_session'
-  | 'open_privacy_settings';
+  | 'open_privacy_settings'
+  | 'open_pulse';
 
 export type IntentResult =
   | {
@@ -565,4 +567,299 @@ export const SiteOriginSchema = z.object({
 export const RevokePermissionSchema = z.object({
   origin: z.string().min(1).max(512),
   permission: z.string().min(1).max(64),
+});
+
+// ---- Phase 3: Local AI Engine, Model Manager & Verb Pulse Types ----
+
+export const AiProviderIdSchema = z.enum(['embedded', 'ollama']);
+export type AiProviderId = z.infer<typeof AiProviderIdSchema>;
+
+export const AiOperatingModeSchema = z.enum(['eco', 'balanced', 'performance']);
+export type AiOperatingMode = z.infer<typeof AiOperatingModeSchema>;
+
+export const AiCapabilitySchema = z.enum([
+  'chat',
+  'summarization',
+  'extraction',
+  'structured_json',
+  'tool_proposals',
+  'thinking',
+  'multilingual',
+  'vision',
+]);
+export type AiCapability = z.infer<typeof AiCapabilitySchema>;
+
+export interface ModelRegistryEntry {
+  id: string;
+  displayName: string;
+  family: string;
+  version: string;
+  publisher: string;
+  parameterCount: string;
+  quantization: string;
+  format: 'gguf';
+  tier: 'tier2' | 'tier3';
+  downloadSizeBytes: number;
+  filename: string;
+  sourceUrl: string;
+  sha256: string;
+  license: string;
+  requiredNotice: string;
+  capabilities: AiCapability[];
+  supportedLanguages: string[];
+  recommendedMinRamGB: number;
+  recommendedMinDiskGB: number;
+  contextLength: number;
+  runtimeCompatibility: AiProviderId[];
+  verifiedDate: string;
+}
+
+export interface InstalledModelRecord {
+  id: string;
+  registryId: string | null;
+  provider: AiProviderId;
+  displayName: string;
+  family: string;
+  parameterCount: string;
+  quantization: string;
+  format: string;
+  filePath: string;
+  sizeBytes: number;
+  sha256: string;
+  license: string;
+  contextLength: number;
+  capabilities: AiCapability[];
+  installedAt: number;
+  lastUsedAt: number | null;
+}
+
+export type ModelDownloadStatus =
+  | 'queued'
+  | 'downloading'
+  | 'paused'
+  | 'verifying'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export interface ModelDownloadState {
+  id: string;
+  modelId: string;
+  displayName: string;
+  sourceUrl: string;
+  destPath: string;
+  totalBytes: number;
+  receivedBytes: number;
+  speedBytesPerSec: number;
+  etaSeconds: number | null;
+  status: ModelDownloadStatus;
+  error: string | null;
+  startedAt: number;
+  updatedAt: number;
+}
+
+export interface DetectedGpuInfo {
+  name: string;
+  vendor: string;
+  vramMB: number | null;
+  metalSupported?: boolean;
+  driverVersion?: string;
+}
+
+export interface VerbPulseHardwareReport {
+  detectedAt: number;
+  platform: string;
+  arch: string;
+  osRelease: string;
+  cpuModel: string;
+  logicalCores: number;
+  physicalCores: number | null;
+  totalMemoryBytes: number;
+  freeMemoryBytes: number;
+  diskAvailableBytes: number | null;
+  gpus: DetectedGpuInfo[];
+  embeddedBackend: {
+    available: boolean;
+    runtime: 'node-llama-cpp' | 'unavailable';
+    gpuBackend: string | false;
+    supportsGpuOffloading: boolean;
+    vramTotalBytes: number;
+    vramFreeBytes: number;
+    accelerationSummary: string;
+    blockerReason: string | null;
+  };
+  ollamaBackend: {
+    available: boolean;
+    endpoint: string;
+    models: Array<{
+      name: string;
+      sizeBytes: number;
+      quantization: string | null;
+      parameterSize: string | null;
+      family: string | null;
+      vramBytes: number;
+    }>;
+    error: string | null;
+  };
+  powerState: {
+    onBattery: boolean | null;
+    source: string;
+  };
+  recommendedModelId: string | null;
+  compatibilityNotes: string[];
+}
+
+export interface AiPerformanceProfileConfig {
+  id: AiOperatingMode;
+  label: string;
+  description: string;
+  maxConcurrent: number;
+  contextLength: number;
+  maxOutputTokens: number;
+  cpuThreads: number;
+  gpuLayers: number | 'auto';
+  idleUnloadMinutes: number;
+  keepAliveSeconds: number;
+  enableThinking: boolean;
+  memoryBudgetMB: number;
+}
+
+export interface AiRuntimeSettings {
+  profileId: string;
+  aiEnabled: boolean;
+  setupCompleted: boolean;
+  setupSkipped: boolean;
+  selectedProvider: AiProviderId;
+  selectedModelId: string | null;
+  operatingMode: AiOperatingMode;
+  customContextLength: number | null;
+  customMaxOutputTokens: number | null;
+  customCpuThreads: number | null;
+  enableThinking: boolean;
+  updatedAt: number;
+}
+
+export interface AiGenerationStats {
+  requestId: string;
+  provider: AiProviderId;
+  modelId: string;
+  coldLoadMs: number;
+  ttftMs: number | null;
+  promptEvalTokens: number;
+  promptEvalMs: number;
+  generatedTokens: number;
+  generationMs: number;
+  tokensPerSec: number | null;
+  totalDurationMs: number;
+  cancelled: boolean;
+  finishedAt: number;
+  error: string | null;
+}
+
+export interface VerbPulseRuntimeStatus {
+  workerState: 'stopped' | 'starting' | 'ready' | 'error';
+  workerCrashCount: number;
+  lastWorkerError: string | null;
+  activeProvider: AiProviderId;
+  loadedModelId: string | null;
+  modelLoadingState: 'idle' | 'loading' | 'loaded' | 'unloading' | 'error';
+  activeRequestId: string | null;
+  queuedRequests: number;
+  lastStats: AiGenerationStats | null;
+  storageUsedBytes: number;
+}
+
+export interface VerbPulseSnapshot {
+  hardware: VerbPulseHardwareReport | null;
+  settings: AiRuntimeSettings;
+  performanceProfiles: AiPerformanceProfileConfig[];
+  registry: ModelRegistryEntry[];
+  installedModels: InstalledModelRecord[];
+  downloads: ModelDownloadState[];
+  runtimeStatus: VerbPulseRuntimeStatus;
+}
+
+export const AiUpdateSettingsSchema = z.object({
+  aiEnabled: z.boolean().optional(),
+  setupCompleted: z.boolean().optional(),
+  setupSkipped: z.boolean().optional(),
+  selectedProvider: AiProviderIdSchema.optional(),
+  selectedModelId: z.string().min(1).max(160).nullable().optional(),
+  operatingMode: AiOperatingModeSchema.optional(),
+  customContextLength: z.number().int().min(512).max(32768).nullable().optional(),
+  customMaxOutputTokens: z.number().int().min(32).max(4096).nullable().optional(),
+  customCpuThreads: z.number().int().min(1).max(64).nullable().optional(),
+  enableThinking: z.boolean().optional(),
+});
+
+export const AiModelIdSchema = z.object({
+  modelId: z.string().min(1).max(160),
+  provider: AiProviderIdSchema.optional(),
+});
+
+export const AiDownloadActionSchema = z.object({
+  downloadId: z.string().min(1).max(80),
+  action: z.enum(['pause', 'resume', 'cancel', 'retry', 'dismiss']),
+});
+
+export const AiDiagnosticPromptSchema = z.object({
+  prompt: z.string().trim().min(1).max(4000),
+  modelId: z.string().min(1).max(160).optional(),
+  provider: AiProviderIdSchema.optional(),
+  structuredMode: z.enum(['text', 'intent', 'summary', 'extraction', 'action_proposal', 'task_plan']).optional(),
+});
+
+export const AiRequestIdSchema = z.object({
+  requestId: z.string().min(1).max(80),
+});
+
+// Phase 3 Structured Output Proposal Schemas (Proposals ONLY — never executed automatically)
+export const StructuredIntentSchema = z.object({
+  category: z.enum(['navigation', 'search', 'browser_command', 'question', 'task_request']),
+  confidence: z.number().min(0).max(1),
+  summary: z.string().min(1).max(300),
+});
+
+export const StructuredSummarySchema = z.object({
+  title: z.string().min(1).max(200),
+  keyPoints: z.array(z.string().min(1).max(400)).min(1).max(8),
+  readingLevel: z.enum(['brief', 'standard', 'technical']).default('standard'),
+});
+
+export const StructuredExtractionSchema = z.object({
+  topic: z.string().min(1).max(200),
+  facts: z.array(
+    z.object({
+      label: z.string().min(1).max(120),
+      value: z.string().min(1).max(400),
+    })
+  ).max(20),
+});
+
+export const StructuredBrowserActionProposalSchema = z.object({
+  proposalOnly: z.literal(true).default(true),
+  tool: z.enum([
+    'navigate',
+    'search',
+    'observePage',
+    'clickElement',
+    'typeText',
+    'scrollPage',
+    'extractText',
+    'finishTask',
+  ]),
+  args: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  rationale: z.string().min(1).max(500),
+});
+
+export const StructuredTaskPlanProposalSchema = z.object({
+  proposalOnly: z.literal(true).default(true),
+  objective: z.string().min(1).max(300),
+  steps: z.array(
+    z.object({
+      stepNumber: z.number().int().min(1).max(20),
+      action: z.string().min(1).max(250),
+      requiresApproval: z.boolean(),
+    })
+  ).min(1).max(12),
 });

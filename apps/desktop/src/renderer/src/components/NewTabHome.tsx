@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   Bookmark,
   ExternalLink,
@@ -100,7 +101,7 @@ export function NewTabHome({
           <p className="text-sm text-[var(--verb-text-muted)]">
             The browser that does.{' '}
             <span className="opacity-75">
-              Phase 2 Browser Experience ·{' '}
+              Phase 3 Local AI Foundation ·{' '}
               {ollamaAvailable ? 'Local Ollama detected' : 'Local AI offline (browsing unaffected)'}
             </span>
           </p>
@@ -257,6 +258,14 @@ export function NewTabHome({
               style={{ borderColor: 'var(--verb-border)' }}
             >
               <Layers className="w-3.5 h-3.5" /> Spaces
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPanel('pulse')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border hover:text-[var(--verb-text)]"
+              style={{ borderColor: 'var(--verb-border)' }}
+            >
+              <Activity className="w-3.5 h-3.5 text-[#A3E635]" /> Verb Pulse
             </button>
             <button
               type="button"

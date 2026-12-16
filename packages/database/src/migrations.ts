@@ -179,6 +179,84 @@ export const MIGRATIONS: Migration[] = [
       DROP TABLE IF EXISTS profiles;
     `,
   },
+  {
+    version: 2,
+    name: '002_local_ai_pulse',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS model_registry (
+        id TEXT PRIMARY KEY,
+        manifest_json TEXT NOT NULL,
+        verified_date TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS installed_models (
+        id TEXT PRIMARY KEY,
+        registry_id TEXT,
+        provider TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        family TEXT NOT NULL,
+        parameter_count TEXT NOT NULL,
+        quantization TEXT NOT NULL,
+        format TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        license TEXT NOT NULL,
+        context_length INTEGER NOT NULL,
+        capabilities_json TEXT NOT NULL,
+        installed_at INTEGER NOT NULL,
+        last_used_at INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS model_downloads (
+        id TEXT PRIMARY KEY,
+        model_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        dest_path TEXT NOT NULL,
+        total_bytes INTEGER NOT NULL DEFAULT 0,
+        received_bytes INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        error TEXT,
+        started_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_performance_profiles (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        description TEXT NOT NULL,
+        config_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_runtime_settings (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        ai_enabled INTEGER NOT NULL DEFAULT 0,
+        setup_completed INTEGER NOT NULL DEFAULT 0,
+        setup_skipped INTEGER NOT NULL DEFAULT 0,
+        selected_provider TEXT NOT NULL DEFAULT 'embedded',
+        selected_model_id TEXT,
+        operating_mode TEXT NOT NULL DEFAULT 'balanced',
+        custom_context_length INTEGER,
+        custom_max_output_tokens INTEGER,
+        custom_cpu_threads INTEGER,
+        enable_thinking INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_installed_models_provider ON installed_models(provider);
+      CREATE INDEX IF NOT EXISTS idx_model_downloads_status ON model_downloads(status, updated_at DESC);
+    `,
+    downSql: `
+      DROP TABLE IF EXISTS ai_runtime_settings;
+      DROP TABLE IF EXISTS ai_performance_profiles;
+      DROP TABLE IF EXISTS model_downloads;
+      DROP TABLE IF EXISTS installed_models;
+      DROP TABLE IF EXISTS model_registry;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): number[] {

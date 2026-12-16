@@ -16,12 +16,17 @@ export default defineConfig({
           '@verb/browser-core',
           '@verb/database',
           '@verb/reader-engine',
+          '@verb/model-manager',
+          '@verb/ai-runtime',
         ],
       }),
     ],
     build: {
       rollupOptions: {
-        input: resolve(__dirname, 'src/main/index.ts'),
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          'ai-worker': resolve(__dirname, 'src/worker/ai-worker.ts'),
+        },
       },
     },
   },

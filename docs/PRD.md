@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD) — Verb.
 
-**Version:** 0.2 (Phase 2 Implemented)  
+**Version:** 0.3 (Phase 3 Implemented)  
 **Date:** 2026-12-16  
 **Founder:** Sumit Jagtap  
 **Website:** `https://verb.sumitjagtap.dev`  
