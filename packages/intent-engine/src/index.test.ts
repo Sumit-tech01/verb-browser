@@ -43,6 +43,7 @@ describe('@verb/intent-engine Tier 1', () => {
       ['Restore my last session', 'restore_session'],
       ['Open privacy settings', 'open_privacy_settings'],
       ['Open verb pulse', 'open_pulse'],
+      ['Open Verb Intelligence', 'toggle_intelligence'],
     ];
 
     for (const [input, expectedCmd, expectedTarget] of cases) {
@@ -75,8 +76,25 @@ describe('@verb/intent-engine Tier 1', () => {
     }
   });
 
-  it('does not silently run searches for unsupported AI/agent requests', () => {
-    const res = classifyIntent('Summarize this webpage for me');
-    expect(res.kind).toBe('unsupported_ai');
+  it('differentiates Ask prompts and blocks Act prompts cleanly until Phase 5', () => {
+    const askPage = classifyIntent('Explain this page');
+    expect(askPage.kind).toBe('ask');
+    if (askPage.kind === 'ask') {
+      expect(askPage.suggestedTaskMode).toBe('explain');
+      expect(askPage.suggestAttachCurrentPage).toBe(true);
+    }
+
+    const askCompare = classifyIntent('Compare these open tabs');
+    expect(askCompare.kind).toBe('ask');
+    if (askCompare.kind === 'ask') {
+      expect(askCompare.suggestedTaskMode).toBe('compare');
+      expect(askCompare.suggestCompareTabs).toBe(true);
+    }
+
+    const actReq = classifyIntent('Submit this application');
+    expect(actReq.kind).toBe('act_unavailable');
+
+    const forcedAsk = classifyIntent('TypeScript vs Rust', 'duckduckgo', 'ask');
+    expect(forcedAsk.kind).toBe('ask');
   });
 });

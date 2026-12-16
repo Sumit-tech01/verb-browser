@@ -316,17 +316,31 @@ export type DeterministicCommandType =
   | 'close_split'
   | 'restore_session'
   | 'open_privacy_settings'
-  | 'open_pulse';
+  | 'open_pulse'
+  | 'toggle_intelligence';
+
+export type VerbIntentMode = 'auto' | 'navigate' | 'search' | 'ask' | 'act';
+
+export type IntelligenceTaskMode =
+  | 'chat'
+  | 'explain'
+  | 'summarize'
+  | 'translate'
+  | 'compare'
+  | 'study'
+  | 'write';
 
 export type IntentResult =
   | {
       kind: 'url';
+      mode: 'navigate';
       rawInput: string;
       normalizedUrl: string;
       label: string;
     }
   | {
       kind: 'search';
+      mode: 'search';
       rawInput: string;
       query: string;
       searchUrl: string;
@@ -335,9 +349,27 @@ export type IntentResult =
     }
   | {
       kind: 'command';
+      mode: 'command';
       rawInput: string;
       command: DeterministicCommandType;
       targetName?: string;
+      label: string;
+    }
+  | {
+      kind: 'ask';
+      mode: 'ask';
+      rawInput: string;
+      prompt: string;
+      suggestedTaskMode: IntelligenceTaskMode;
+      suggestAttachCurrentPage: boolean;
+      suggestCompareTabs: boolean;
+      label: string;
+    }
+  | {
+      kind: 'act_unavailable';
+      mode: 'act';
+      rawInput: string;
+      reason: string;
       label: string;
     }
   | {
@@ -383,6 +415,7 @@ export const ToggleGroupCollapseSchema = z.object({
 export const NavigateInputSchema = z.object({
   input: z.string().min(1).max(4096),
   tabId: z.string().min(1).max(64).optional(),
+  mode: z.enum(['auto', 'navigate', 'search', 'ask', 'act']).optional(),
 });
 
 export const ZoomActionSchema = z.object({
@@ -862,4 +895,241 @@ export const StructuredTaskPlanProposalSchema = z.object({
       requiresApproval: z.boolean(),
     })
   ).min(1).max(12),
+});
+
+// ---- Phase 4: Verb Intelligence & Context Engine Types ----
+
+export const IntelligenceTaskModeSchema = z.enum([
+  'chat',
+  'explain',
+  'summarize',
+  'translate',
+  'compare',
+  'study',
+  'write',
+]);
+
+export const ExplainDepthSchema = z.enum([
+  'simple',
+  'detailed',
+  'technical',
+  'beginner',
+  'educational',
+]);
+export type ExplainDepth = z.infer<typeof ExplainDepthSchema>;
+
+export const SummaryLengthSchema = z.enum(['brief', 'bullets', 'detailed']);
+export type SummaryLength = z.infer<typeof SummaryLengthSchema>;
+
+export const AssistantLanguageSchema = z.enum(['en', 'hi', 'mr']);
+export type AssistantLanguage = z.infer<typeof AssistantLanguageSchema>;
+
+export const WriteToneSchema = z.enum(['professional', 'friendly', 'concise', 'academic']);
+export type WriteTone = z.infer<typeof WriteToneSchema>;
+
+export const ContextSourceTypeSchema = z.enum([
+  'webpage',
+  'selection',
+  'tab_comparison',
+  'reader_article',
+  'user_text',
+]);
+export type ContextSourceType = z.infer<typeof ContextSourceTypeSchema>;
+
+export type ContextTrustLevel = 'untrusted_web' | 'user_input';
+
+export interface ContextSourceRecord {
+  id: string;
+  sourceLabel: string; // e.g. "Source 1"
+  sourceType: ContextSourceType;
+  profileId: string;
+  tabId: string | null;
+  navigationEpoch: number | null;
+  url: string | null;
+  title: string;
+  excerpt: string;
+  charCount: number;
+  originalCharCount: number;
+  truncated: boolean;
+  coveragePct: number;
+  redactedCount: number;
+  trustLevel: ContextTrustLevel;
+  stale: boolean;
+  staleReason?: string;
+  extractedAt: number;
+  metadata?: {
+    headings?: string[];
+    links?: Array<{ text: string; url: string }>;
+    byline?: string | null;
+    siteName?: string | null;
+  };
+}
+
+export interface ValidatedCitation {
+  sourceLabel: string;
+  sourceId: string | null;
+  title: string;
+  url: string | null;
+  excerpt: string;
+  coveragePct: number;
+  extractedAt: number;
+  groundingStatus: 'verified_source_id' | 'uncertain_grounding';
+}
+
+export interface ConversationMessageRecord {
+  id: string;
+  conversationId: string;
+  profileId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  status: 'completed' | 'interrupted' | 'error' | 'streaming';
+  taskMode: IntelligenceTaskMode;
+  citations: ValidatedCitation[];
+  groundingNote: string | null;
+  modelId: string | null;
+  provider: AiProviderId | null;
+  stats: AiGenerationStats | null;
+  error: string | null;
+  createdAt: number;
+}
+
+export interface ConversationRecord {
+  id: string;
+  profileId: string;
+  title: string;
+  isEphemeral: boolean;
+  taskMode: IntelligenceTaskMode;
+  languagePref: AssistantLanguage;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AssistantPreferences {
+  profileId: string;
+  defaultLanguage: AssistantLanguage;
+  explainDepth: ExplainDepth;
+  summaryLength: SummaryLength;
+  writeTone: WriteTone;
+  retentionDays: number;
+  ephemeralByDefault: boolean;
+  sidebarOpen: boolean;
+  sidebarWidth: number;
+  lockedModelId: string | null;
+  updatedAt: number;
+}
+
+export interface AssistantModelRecommendation {
+  modelId: string;
+  provider: AiProviderId;
+  tierLabel: 'fast' | 'quality';
+  reason: string;
+  warning: string | null;
+}
+
+export interface AssistantSnapshot {
+  profileId: string;
+  isPrivateWindow: boolean;
+  preferences: AssistantPreferences;
+  conversations: ConversationRecord[];
+  activeConversationId: string | null;
+  messages: ConversationMessageRecord[];
+  attachedSources: ContextSourceRecord[];
+  budgetSummary: {
+    contextLimitTokens: number;
+    reservedOutputTokens: number;
+    estimatedPromptTokens: number;
+    truncatedSources: number;
+  };
+  recommendations: AssistantModelRecommendation[];
+  activeRequestId: string | null;
+}
+
+export type VerbLensAction =
+  | 'explain'
+  | 'simplify'
+  | 'summarize'
+  | 'translate'
+  | 'ask'
+  | 'define'
+  | 'notes'
+  | 'questions'
+  | 'copy';
+
+export interface AssistantStreamEvent {
+  requestId: string;
+  conversationId: string;
+  messageId: string;
+  profileId: string;
+  phase: 'delta' | 'done' | 'cancelled' | 'error';
+  delta?: string;
+  message?: ConversationMessageRecord;
+  error?: string;
+}
+
+export const AssistantIntentSubmitSchema = z.object({
+  input: z.string().min(1).max(4096),
+  tabId: z.string().min(1).max(64).optional(),
+  mode: z.enum(['auto', 'navigate', 'search', 'ask', 'act']).optional(),
+});
+
+export const AssistantConversationCreateSchema = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  isEphemeral: z.boolean().optional(),
+  taskMode: IntelligenceTaskModeSchema.optional(),
+});
+
+export const AssistantConversationIdSchema = z.object({
+  conversationId: z.string().min(1).max(64),
+});
+
+export const AssistantConversationRenameSchema = z.object({
+  conversationId: z.string().min(1).max(64),
+  title: z.string().trim().min(1).max(120),
+});
+
+export const AssistantSendMessageSchema = z.object({
+  conversationId: z.string().min(1).max(64).optional(),
+  prompt: z.string().trim().min(1).max(16000),
+  taskMode: IntelligenceTaskModeSchema.default('chat'),
+  explainDepth: ExplainDepthSchema.optional(),
+  summaryLength: SummaryLengthSchema.optional(),
+  targetLanguage: AssistantLanguageSchema.optional(),
+  writeTone: WriteToneSchema.optional(),
+  studyKind: z.enum(['notes', 'quiz', 'flashcards']).optional(),
+  writeKind: z.enum(['email', 'message', 'note', 'cover_letter', 'summary', 'report', 'rewrite']).optional(),
+  compareCriteria: z.string().max(400).optional(),
+  editMessageId: z.string().min(1).max(64).optional(),
+});
+
+export const AssistantAttachTabsSchema = z.object({
+  conversationId: z.string().min(1).max(64).optional(),
+  tabIds: z.array(z.string().min(1).max(64)).min(1).max(6),
+  sourceType: ContextSourceTypeSchema.optional(),
+});
+
+export const AssistantRemoveSourceSchema = z.object({
+  sourceId: z.string().min(1).max(64),
+});
+
+export const AssistantPrefsPatchSchema = z.object({
+  defaultLanguage: AssistantLanguageSchema.optional(),
+  explainDepth: ExplainDepthSchema.optional(),
+  summaryLength: SummaryLengthSchema.optional(),
+  writeTone: WriteToneSchema.optional(),
+  retentionDays: z.number().int().min(0).max(3650).optional(),
+  ephemeralByDefault: z.boolean().optional(),
+  sidebarOpen: z.boolean().optional(),
+  sidebarWidth: z.number().int().min(280).max(620).optional(),
+  lockedModelId: z.string().min(1).max(160).nullable().optional(),
+});
+
+export const AssistantLensInvokeSchema = z.object({
+  action: z.enum(['explain', 'simplify', 'summarize', 'translate', 'ask', 'define', 'notes', 'questions']),
+  selectedText: z.string().trim().min(1).max(12000),
+  tabId: z.string().min(1).max(64).optional(),
+  targetLanguage: AssistantLanguageSchema.optional(),
+});
+
+export const AssistantRequestIdSchema = z.object({
+  requestId: z.string().min(1).max(80),
 });

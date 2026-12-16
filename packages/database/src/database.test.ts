@@ -15,7 +15,7 @@ describe('@verb/database', () => {
       const vdb = new VerbDatabase(dbPath);
       const res = vdb.init();
       expect(res.integrityOk).toBe(true);
-      expect(res.appliedMigrations).toEqual([1, 2]);
+      expect(res.appliedMigrations).toEqual([1, 2, 3]);
 
       const tables = vdb.db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -41,6 +41,11 @@ describe('@verb/database', () => {
         'model_downloads',
         'ai_performance_profiles',
         'ai_runtime_settings',
+        'conversations',
+        'conversation_messages',
+        'conversation_sources',
+        'conversation_preferences',
+        'assistant_settings',
       ]) {
         expect(names).toContain(expected);
       }
@@ -48,9 +53,9 @@ describe('@verb/database', () => {
       vdb.backupTo(backupPath);
       expect(fs.existsSync(backupPath)).toBe(true);
 
-      // Test Phase 3 v2 rollback & re-apply cleanly while preserving v1 tables
-      expect(rollbackLastMigration(vdb.db)).toBe(2);
-      expect(runMigrations(vdb.db)).toEqual([2]);
+      // Test Phase 4 v3 rollback & re-apply cleanly while preserving v1+v2 tables
+      expect(rollbackLastMigration(vdb.db)).toBe(3);
+      expect(runMigrations(vdb.db)).toEqual([3]);
 
       // Simulate upgrading a Phase 2 v1-only database without data loss
       const upgradePath = path.join(tmpDir, 'phase2-upgrade.sqlite');
@@ -66,9 +71,10 @@ describe('@verb/database', () => {
 
       const upgraded = new VerbDatabase(upgradePath);
       const upRes = upgraded.init();
-      expect(upRes.appliedMigrations).toEqual([2]);
+      expect(upRes.appliedMigrations).toEqual([2, 3]);
       expect(upgraded.listBookmarks('prof-p2')).toHaveLength(1);
       expect(upgraded.listAiPerformanceProfiles()).toHaveLength(3);
+      expect(upgraded.listConversations('prof-p2')).toEqual([]);
       upgraded.close();
 
       vdb.close();
@@ -241,6 +247,53 @@ describe('@verb/database', () => {
     expect(wSettings.aiEnabled).toBe(false);
     expect(wSettings.operatingMode).toBe('balanced');
     expect(wSettings.selectedModelId).toBeNull();
+
+    // Conversation persistence + cascade delete + profile isolation
+    const pConv = vdb.createConversation(personal.id, { title: 'Phase 4 Notes' });
+    vdb.upsertConversationMessage({
+      id: 'm1',
+      conversationId: pConv.id,
+      profileId: personal.id,
+      role: 'user',
+      content: 'Explain local AI',
+      status: 'completed',
+      taskMode: 'explain',
+      citations: [],
+      groundingNote: null,
+      modelId: null,
+      provider: null,
+      stats: null,
+      error: null,
+      createdAt: Date.now(),
+    });
+    vdb.upsertConversationSource(pConv.id, {
+      id: 'src-1',
+      sourceLabel: 'Source 1',
+      sourceType: 'webpage',
+      profileId: personal.id,
+      tabId: 'tab-1',
+      navigationEpoch: 1,
+      url: 'https://example.com/',
+      title: 'Example',
+      excerpt: 'Example domain text',
+      charCount: 19,
+      originalCharCount: 19,
+      truncated: false,
+      coveragePct: 100,
+      redactedCount: 0,
+      trustLevel: 'untrusted_web',
+      stale: false,
+      extractedAt: Date.now(),
+    });
+
+    expect(vdb.listConversations(personal.id)).toHaveLength(1);
+    expect(vdb.listConversations(work.id)).toHaveLength(0);
+    expect(vdb.listConversationMessages(work.id, pConv.id)).toHaveLength(0);
+    expect(vdb.listConversationSources(personal.id, pConv.id)).toHaveLength(1);
+
+    expect(vdb.deleteConversation(personal.id, pConv.id)).toBe(true);
+    expect(vdb.listConversationMessages(personal.id, pConv.id)).toHaveLength(0);
+    expect(vdb.listConversationSources(personal.id, pConv.id)).toHaveLength(0);
 
     vdb.close();
   });

@@ -6,26 +6,37 @@ import { sanitizeHistoryUrl, validateWebUrl } from '@verb/security';
 import {
   VERB_NEWTAB_URL,
   type AiCapability,
+  type AiGenerationStats,
   type AiOperatingMode,
   type AiPerformanceProfileConfig,
   type AiProviderId,
   type AiRuntimeSettings,
+  type AssistantLanguage,
+  type AssistantPreferences,
   type BookmarkFolder,
   type BookmarkImportPreview,
   type BookmarkItem,
   type BrowserSettings,
+  type ContextSourceRecord,
+  type ConversationMessageRecord,
+  type ConversationRecord,
   type DownloadItemSnapshot,
+  type ExplainDepth,
   type HomepageShortcut,
   type HistoryEntry,
   type InstalledModelRecord,
+  type IntelligenceTaskMode,
   type ModelDownloadState,
   type ModelRegistryEntry,
   type ProfileRecord,
   type SitePermissionRecord,
   type SplitViewState,
+  type SummaryLength,
   type TabGroup,
   type TabSnapshot,
+  type ValidatedCitation,
   type WorkspaceRecord,
+  type WriteTone,
 } from '@verb/shared-types';
 import {
   exportBookmarksToJson,
@@ -1530,6 +1541,412 @@ export class VerbDatabase {
         next.updatedAt
       );
     return next;
+  }
+
+  // ==================== PHASE 4: VERB INTELLIGENCE & CONVERSATIONS ====================
+
+  getAssistantPreferences(profileId: string): AssistantPreferences {
+    const pref = this.db
+      .prepare('SELECT * FROM conversation_preferences WHERE profile_id = ?')
+      .get(profileId) as
+      | {
+          default_language: AssistantLanguage;
+          explain_depth: ExplainDepth;
+          summary_length: SummaryLength;
+          write_tone: WriteTone;
+          retention_days: number;
+          ephemeral_by_default: number;
+          updated_at: number;
+        }
+      | undefined;
+
+    const settings = this.db
+      .prepare('SELECT * FROM assistant_settings WHERE profile_id = ?')
+      .get(profileId) as
+      | {
+          sidebar_open: number;
+          sidebar_width: number;
+          locked_model_id: string | null;
+          updated_at: number;
+        }
+      | undefined;
+
+    return {
+      profileId,
+      defaultLanguage: pref?.default_language ?? 'en',
+      explainDepth: pref?.explain_depth ?? 'detailed',
+      summaryLength: pref?.summary_length ?? 'bullets',
+      writeTone: pref?.write_tone ?? 'professional',
+      retentionDays: pref?.retention_days ?? 90,
+      ephemeralByDefault: Boolean(pref?.ephemeral_by_default ?? 0),
+      sidebarOpen: Boolean(settings?.sidebar_open ?? 0),
+      sidebarWidth: settings?.sidebar_width ?? 380,
+      lockedModelId: settings?.locked_model_id ?? null,
+      updatedAt: Math.max(pref?.updated_at ?? 0, settings?.updated_at ?? 0) || Date.now(),
+    };
+  }
+
+  updateAssistantPreferences(
+    profileId: string,
+    patch: Partial<Omit<AssistantPreferences, 'profileId' | 'updatedAt'>>
+  ): AssistantPreferences {
+    const cur = this.getAssistantPreferences(profileId);
+    const next: AssistantPreferences = {
+      ...cur,
+      ...patch,
+      profileId,
+      sidebarWidth: Math.max(280, Math.min(620, patch.sidebarWidth ?? cur.sidebarWidth)),
+      updatedAt: Date.now(),
+    };
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO conversation_preferences (
+             profile_id, default_language, explain_depth, summary_length, write_tone,
+             retention_days, ephemeral_by_default, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(profile_id) DO UPDATE SET
+             default_language = excluded.default_language,
+             explain_depth = excluded.explain_depth,
+             summary_length = excluded.summary_length,
+             write_tone = excluded.write_tone,
+             retention_days = excluded.retention_days,
+             ephemeral_by_default = excluded.ephemeral_by_default,
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          profileId,
+          next.defaultLanguage,
+          next.explainDepth,
+          next.summaryLength,
+          next.writeTone,
+          next.retentionDays,
+          next.ephemeralByDefault ? 1 : 0,
+          next.updatedAt
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO assistant_settings (
+             profile_id, sidebar_open, sidebar_width, locked_model_id, updated_at
+           ) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(profile_id) DO UPDATE SET
+             sidebar_open = excluded.sidebar_open,
+             sidebar_width = excluded.sidebar_width,
+             locked_model_id = excluded.locked_model_id,
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          profileId,
+          next.sidebarOpen ? 1 : 0,
+          next.sidebarWidth,
+          next.lockedModelId,
+          next.updatedAt
+        );
+    });
+    return next;
+  }
+
+  createConversation(
+    profileId: string,
+    input: {
+      id?: string;
+      title?: string;
+      isEphemeral?: boolean;
+      taskMode?: IntelligenceTaskMode;
+      languagePref?: AssistantLanguage;
+    } = {}
+  ): ConversationRecord {
+    const now = Date.now();
+    const record: ConversationRecord = {
+      id: input.id || `conv-${crypto.randomUUID().slice(0, 10)}`,
+      profileId,
+      title: (input.title || 'New conversation').trim().slice(0, 120) || 'New conversation',
+      isEphemeral: Boolean(input.isEphemeral),
+      taskMode: input.taskMode ?? 'chat',
+      languagePref: input.languagePref ?? 'en',
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (!record.isEphemeral) {
+      this.db
+        .prepare(
+          'INSERT INTO conversations (id, profile_id, title, is_ephemeral, task_mode, language_pref, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?)'
+        )
+        .run(
+          record.id,
+          profileId,
+          record.title,
+          record.taskMode,
+          record.languagePref,
+          record.createdAt,
+          record.updatedAt
+        );
+    }
+    return record;
+  }
+
+  listConversations(profileId: string, search?: string): ConversationRecord[] {
+    const trimmedSearch = search?.trim().toLowerCase() || '';
+    const rows = (
+      trimmedSearch
+        ? this.db
+            .prepare(
+              'SELECT * FROM conversations WHERE profile_id = ? AND LOWER(title) LIKE ? ORDER BY updated_at DESC LIMIT 100'
+            )
+            .all(profileId, `%${trimmedSearch}%`)
+        : this.db
+            .prepare('SELECT * FROM conversations WHERE profile_id = ? ORDER BY updated_at DESC LIMIT 100')
+            .all(profileId)
+    ) as Array<{
+      id: string;
+      profile_id: string;
+      title: string;
+      is_ephemeral: number;
+      task_mode: IntelligenceTaskMode;
+      language_pref: AssistantLanguage;
+      created_at: number;
+      updated_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      profileId: r.profile_id,
+      title: r.title,
+      isEphemeral: Boolean(r.is_ephemeral),
+      taskMode: r.task_mode,
+      languagePref: r.language_pref,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  renameConversation(profileId: string, conversationId: string, title: string): boolean {
+    const clean = title.trim().slice(0, 120);
+    if (!clean) return false;
+    const res = this.db
+      .prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ? AND profile_id = ?')
+      .run(clean, Date.now(), conversationId, profileId);
+    return res.changes > 0;
+  }
+
+  deleteConversation(profileId: string, conversationId: string): boolean {
+    const res = this.db
+      .prepare('DELETE FROM conversations WHERE id = ? AND profile_id = ?')
+      .run(conversationId, profileId);
+    return res.changes > 0;
+  }
+
+  clearConversations(profileId: string): number {
+    const res = this.db.prepare('DELETE FROM conversations WHERE profile_id = ?').run(profileId);
+    return Number(res.changes);
+  }
+
+  purgeExpiredConversations(profileId: string, retentionDays: number): number {
+    if (retentionDays <= 0) return 0;
+    const cutoff = Date.now() - retentionDays * 86_400_000;
+    const res = this.db
+      .prepare('DELETE FROM conversations WHERE profile_id = ? AND updated_at < ?')
+      .run(profileId, cutoff);
+    return Number(res.changes);
+  }
+
+  upsertConversationMessage(msg: ConversationMessageRecord): void {
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO conversation_messages (
+             id, conversation_id, profile_id, role, content, status, task_mode,
+             citations_json, grounding_note, model_id, provider, stats_json, error, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             content = excluded.content,
+             status = excluded.status,
+             citations_json = excluded.citations_json,
+             grounding_note = excluded.grounding_note,
+             model_id = excluded.model_id,
+             provider = excluded.provider,
+             stats_json = excluded.stats_json,
+             error = excluded.error`
+        )
+        .run(
+          msg.id,
+          msg.conversationId,
+          msg.profileId,
+          msg.role,
+          msg.content,
+          msg.status,
+          msg.taskMode,
+          JSON.stringify(msg.citations),
+          msg.groundingNote,
+          msg.modelId,
+          msg.provider,
+          msg.stats ? JSON.stringify(msg.stats) : null,
+          msg.error,
+          msg.createdAt
+        );
+      this.db
+        .prepare('UPDATE conversations SET updated_at = ? WHERE id = ? AND profile_id = ?')
+        .run(Date.now(), msg.conversationId, msg.profileId);
+    });
+  }
+
+  listConversationMessages(profileId: string, conversationId: string): ConversationMessageRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM conversation_messages WHERE profile_id = ? AND conversation_id = ? ORDER BY created_at ASC'
+      )
+      .all(profileId, conversationId) as Array<{
+      id: string;
+      conversation_id: string;
+      profile_id: string;
+      role: 'user' | 'assistant';
+      content: string;
+      status: ConversationMessageRecord['status'];
+      task_mode: IntelligenceTaskMode;
+      citations_json: string;
+      grounding_note: string | null;
+      model_id: string | null;
+      provider: AiProviderId | null;
+      stats_json: string | null;
+      error: string | null;
+      created_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      profileId: r.profile_id,
+      role: r.role,
+      content: r.content,
+      status: r.status,
+      taskMode: r.task_mode,
+      citations: safeParseJson<ValidatedCitation[]>(r.citations_json, []),
+      groundingNote: r.grounding_note,
+      modelId: r.model_id,
+      provider: r.provider,
+      stats: r.stats_json ? safeParseJson<AiGenerationStats | null>(r.stats_json, null) : null,
+      error: r.error,
+      createdAt: r.created_at,
+    }));
+  }
+
+  deleteMessagesFromCreatedAt(
+    profileId: string,
+    conversationId: string,
+    fromCreatedAt: number
+  ): number {
+    const res = this.db
+      .prepare(
+        'DELETE FROM conversation_messages WHERE profile_id = ? AND conversation_id = ? AND created_at >= ?'
+      )
+      .run(profileId, conversationId, fromCreatedAt);
+    return Number(res.changes);
+  }
+
+  upsertConversationSource(conversationId: string, src: ContextSourceRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO conversation_sources (
+           id, conversation_id, profile_id, source_label, source_type, tab_id,
+           navigation_epoch, url, title, excerpt, char_count, original_char_count,
+           truncated, coverage_pct, redacted_count, trust_level, stale, stale_reason,
+           metadata_json, extracted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           source_label = excluded.source_label,
+           excerpt = excluded.excerpt,
+           char_count = excluded.char_count,
+           original_char_count = excluded.original_char_count,
+           truncated = excluded.truncated,
+           coverage_pct = excluded.coverage_pct,
+           redacted_count = excluded.redacted_count,
+           stale = excluded.stale,
+           stale_reason = excluded.stale_reason,
+           metadata_json = excluded.metadata_json,
+           extracted_at = excluded.extracted_at`
+      )
+      .run(
+        src.id,
+        conversationId,
+        src.profileId,
+        src.sourceLabel,
+        src.sourceType,
+        src.tabId,
+        src.navigationEpoch,
+        src.url,
+        src.title,
+        src.excerpt,
+        src.charCount,
+        src.originalCharCount,
+        src.truncated ? 1 : 0,
+        src.coveragePct,
+        src.redactedCount,
+        src.trustLevel,
+        src.stale ? 1 : 0,
+        src.staleReason ?? null,
+        JSON.stringify(src.metadata ?? {}),
+        src.extractedAt
+      );
+  }
+
+  listConversationSources(profileId: string, conversationId: string): ContextSourceRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM conversation_sources WHERE profile_id = ? AND conversation_id = ? ORDER BY extracted_at ASC'
+      )
+      .all(profileId, conversationId) as Array<{
+      id: string;
+      profile_id: string;
+      source_label: string;
+      source_type: ContextSourceRecord['sourceType'];
+      tab_id: string | null;
+      navigation_epoch: number | null;
+      url: string | null;
+      title: string;
+      excerpt: string;
+      char_count: number;
+      original_char_count: number;
+      truncated: number;
+      coverage_pct: number;
+      redacted_count: number;
+      trust_level: ContextSourceRecord['trustLevel'];
+      stale: number;
+      stale_reason: string | null;
+      metadata_json: string;
+      extracted_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      sourceLabel: r.source_label,
+      sourceType: r.source_type,
+      profileId: r.profile_id,
+      tabId: r.tab_id,
+      navigationEpoch: r.navigation_epoch,
+      url: r.url,
+      title: r.title,
+      excerpt: r.excerpt,
+      charCount: r.char_count,
+      originalCharCount: r.original_char_count,
+      truncated: Boolean(r.truncated),
+      coveragePct: r.coverage_pct,
+      redactedCount: r.redacted_count,
+      trustLevel: r.trust_level,
+      stale: Boolean(r.stale),
+      staleReason: r.stale_reason ?? undefined,
+      metadata: safeParseJson<ContextSourceRecord['metadata']>(r.metadata_json, {}),
+      extractedAt: r.extracted_at,
+    }));
+  }
+
+  deleteConversationSource(profileId: string, sourceId: string): boolean {
+    return (
+      this.db
+        .prepare('DELETE FROM conversation_sources WHERE profile_id = ? AND id = ?')
+        .run(profileId, sourceId).changes > 0
+    );
   }
 }
 

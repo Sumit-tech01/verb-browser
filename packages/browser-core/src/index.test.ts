@@ -7,14 +7,14 @@ import {
 } from './index.js';
 
 describe('@verb/browser-core helpers', () => {
-  it('computes resized WebContentsView bounds respecting chrome insets', () => {
+  it('computes resized WebContentsView bounds respecting chrome insets and right sidebar', () => {
     const bounds = computeViewportBounds(1280, 820, {
       topOffset: 84,
       leftOffset: 240,
-      rightOffset: 0,
+      rightOffset: 380,
       modalOpen: false,
     });
-    expect(bounds).toEqual({ x: 240, y: 84, width: 1040, height: 736 });
+    expect(bounds).toEqual({ x: 240, y: 84, width: 660, height: 736 });
   });
 
   it('computes side-by-side split pane bounds with divider gap and ratio clamping', () => {

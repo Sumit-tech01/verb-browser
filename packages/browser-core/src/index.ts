@@ -1,12 +1,19 @@
-import { BrowserWindow, WebContentsView, session, type Input } from 'electron';
+import { BrowserWindow, Menu, WebContentsView, clipboard, session, type Input } from 'electron';
+import {
+  SAFE_PAGE_CONTEXT_SCRIPT,
+  SAFE_SELECTION_SCRIPT,
+  type SafeExtractedDomPayload,
+} from '@verb/context-engine';
 import { validateWebUrl } from '@verb/security';
 import type { SessionManager } from '@verb/session-manager';
 import type { TabManager } from '@verb/tab-manager';
 import {
   VERB_NEWTAB_URL,
+  type AssistantLanguage,
   type DownloadItemSnapshot,
   type PermissionPrompt,
   type SplitViewState,
+  type VerbLensAction,
   type WebsiteErrorInfo,
 } from '@verb/shared-types';
 
@@ -85,6 +92,12 @@ export interface BrowserHostCallbacks {
   getDownloadOptions?: () => { downloadDirectory: string; askBeforeDownload: boolean };
   isTrackingProtectionEnabled?: () => boolean;
   onRetryDownloadUrl?: (url: string) => void;
+  onLensAction?: (
+    tabId: string,
+    action: VerbLensAction,
+    selectedText: string,
+    targetLanguage?: AssistantLanguage
+  ) => void;
 }
 
 interface ViewRecord {
@@ -349,6 +362,91 @@ export class BrowserViewHost {
       }
     });
 
+    wc.on('context-menu', (_event, params) => {
+      const selected = String(params.selectionText || '').trim().slice(0, 12_000);
+      const tab = this.tabManager.getTab(tabId);
+      const lensItems: Electron.MenuItemConstructorOptions[] =
+        selected && this.callbacks.onLensAction
+          ? [
+              {
+                label: 'Verb Lens — Selected Text',
+                submenu: [
+                  {
+                    label: 'Explain Selection',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'explain', selected),
+                  },
+                  {
+                    label: 'Simplify Selection',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'simplify', selected),
+                  },
+                  {
+                    label: 'Summarize Selection',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'summarize', selected),
+                  },
+                  {
+                    label: 'Define Technical Terms',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'define', selected),
+                  },
+                  { type: 'separator' },
+                  {
+                    label: 'Translate to Hindi',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'translate', selected, 'hi'),
+                  },
+                  {
+                    label: 'Translate to Marathi',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'translate', selected, 'mr'),
+                  },
+                  {
+                    label: 'Translate to English',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'translate', selected, 'en'),
+                  },
+                  { type: 'separator' },
+                  {
+                    label: 'Create Study Notes',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'notes', selected),
+                  },
+                  {
+                    label: 'Generate Questions',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'questions', selected),
+                  },
+                  {
+                    label: 'Ask Verb AI',
+                    enabled: !tab?.isPrivate,
+                    click: () => this.callbacks.onLensAction?.(tabId, 'ask', selected),
+                  },
+                  { type: 'separator' },
+                  {
+                    label: 'Copy Selection',
+                    click: () => clipboard.writeText(selected),
+                  },
+                ],
+              },
+              { type: 'separator' },
+            ]
+          : [];
+
+      const menuTemplate: Electron.MenuItemConstructorOptions[] = [
+        ...lensItems,
+        ...(params.editFlags.canCopy ? [{ role: 'copy' as const }] : []),
+        ...(params.editFlags.canPaste ? [{ role: 'paste' as const }] : []),
+        ...(params.editFlags.canSelectAll ? [{ role: 'selectAll' as const }] : []),
+        { type: 'separator' },
+        { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => this.goBack(tabId) },
+        { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => this.goForward(tabId) },
+        { label: 'Reload', click: () => this.reload(tabId) },
+      ];
+      Menu.buildFromTemplate(menuTemplate).popup({ window: this.win });
+    });
+
     if (initialUrl && initialUrl !== VERB_NEWTAB_URL) {
       void this.navigateTab(tabId, initialUrl);
     }
@@ -480,6 +578,34 @@ export class BrowserViewHost {
     return { url, html: typeof html === 'string' ? html : '' };
   }
 
+  /**
+   * Fixed-purpose read-only DOM extraction for Verb Intelligence context attachment.
+   * Rejects private tabs and never executes model-supplied scripts.
+   */
+  async extractSafePageSnapshot(tabId: string): Promise<SafeExtractedDomPayload | null> {
+    const rec = this.views.get(tabId);
+    const tab = this.tabManager.getTab(tabId);
+    if (!rec || !tab || tab.isPrivate || tab.isSuspended) return null;
+    const url = rec.view.webContents.getURL();
+    if (!url.startsWith('http')) return null;
+    const res = await rec.view.webContents.executeJavaScript(SAFE_PAGE_CONTEXT_SCRIPT);
+    if (!res || typeof res !== 'object') return null;
+    return res as SafeExtractedDomPayload;
+  }
+
+  /**
+   * Reads currently highlighted webpage text via audited fixed script.
+   */
+  async extractSelectedText(tabId: string): Promise<string> {
+    const rec = this.views.get(tabId);
+    const tab = this.tabManager.getTab(tabId);
+    if (!rec || !tab || tab.isPrivate || tab.isSuspended) return '';
+    const url = rec.view.webContents.getURL();
+    if (!url.startsWith('http')) return '';
+    const res = await rec.view.webContents.executeJavaScript(SAFE_SELECTION_SCRIPT);
+    return typeof res === 'string' ? res.trim() : '';
+  }
+
   private isTabRenderableInView(tabId: string | null): boolean {
     if (!tabId) return false;
     const t = this.tabManager.getTab(tabId);
@@ -550,6 +676,8 @@ export function mapWebContentsShortcut(input: Input): string | null {
   if (key === 'k') return 'command_palette';
   if (key === 'd' && !input.shift) return 'bookmark_page';
   if (key === 'n' && input.shift) return 'open_private_window';
+  if (key === 'i' && input.shift && !input.alt) return 'toggle_intelligence';
+  if (key === 'l' && input.shift && !input.alt) return 'lens_selection';
   if (key === '=' || key === '+') return 'zoom_in';
   if (key === '-') return 'zoom_out';
   if (key === '0') return 'zoom_reset';

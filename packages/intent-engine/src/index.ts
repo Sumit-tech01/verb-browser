@@ -1,8 +1,10 @@
 import { normalizeExplicitUrlCandidate } from '@verb/security';
 import type {
   DeterministicCommandType,
+  IntelligenceTaskMode,
   IntentResult,
   SearchEngineId,
+  VerbIntentMode,
 } from '@verb/shared-types';
 
 const SEARCH_TEMPLATES: Record<SearchEngineId, (q: string) => string> = {
@@ -115,6 +117,11 @@ const COMMAND_PATTERNS: Array<{ pattern: RegExp; command: DeterministicCommandTy
     command: 'open_pulse',
     label: 'Open Verb Pulse',
   },
+  {
+    pattern: /^(?:open\s+|show\s+|toggle\s+)?(?:verb\s+)?(?:intelligence|ai\s+sidebar|assistant)$/i,
+    command: 'toggle_intelligence',
+    label: 'Toggle Verb Intelligence',
+  },
 ];
 
 const NAMED_WORKSPACE_SWITCH_RE =
@@ -124,8 +131,39 @@ const NAMED_WORKSPACE_CREATE_RE =
 const NAMED_PROFILE_SWITCH_RE =
   /^(?:open|switch\s+to)\s+(?:my\s+)?(.+?)\s+profile$/i;
 
-const AI_AGENT_INTENT_PREFIX =
-  /^(?:summarize|explain|translate|compare|analyze|analyse|extract|find\s+me|apply\s+to|book|buy|order|email|draft|write\s+an?\s+email|fill\s+out|automate|ask\s+ai)\b/i;
+const ASK_INTENT_PREFIX =
+  /^(?:summarize|explain|simplify|translate|compare|analyze|analyse|extract|draft|write\s+(?:an?|my)|generate\s+(?:notes|questions|flashcards|quiz|a\s+summary)|create\s+(?:notes|flashcards|questions)|what\s+does\s+(?:this|the)\s+(?:page|article)|ask\s+ai|@ai\s+|\/ai\s+)/i;
+
+const ACT_UNAVAILABLE_PREFIX =
+  /^(?:submit|apply\s+to|find\s+(?:me\s+)?suitable\s+internships|book|buy|order|purchase|send\s+(?:an?\s+)?email|post\s+on|fill\s+out|automate|click\s+on|log\s+in\s+to)\b/i;
+
+function inferAskTaskDetails(input: string): {
+  prompt: string;
+  suggestedTaskMode: IntelligenceTaskMode;
+  suggestAttachCurrentPage: boolean;
+  suggestCompareTabs: boolean;
+} {
+  const cleaned = input.replace(/^(?:@ai|\/ai|ask\s+ai:?)\s*/i, '').trim() || input.trim();
+  const lower = cleaned.toLowerCase();
+  let suggestedTaskMode: IntelligenceTaskMode = 'chat';
+  if (/^summarize|\bsummary\b/i.test(lower)) suggestedTaskMode = 'summarize';
+  else if (/^explain|^simplify|\bexplain\b/i.test(lower)) suggestedTaskMode = 'explain';
+  else if (/^translate|\btranslate\b/i.test(lower)) suggestedTaskMode = 'translate';
+  else if (/^compare|\bcompare\b/i.test(lower)) suggestedTaskMode = 'compare';
+  else if (/notes|flashcard|quiz|study/i.test(lower)) suggestedTaskMode = 'study';
+  else if (/^draft|^write\b/i.test(lower)) suggestedTaskMode = 'write';
+
+  const suggestCompareTabs = /\b(tabs|compare\s+these)\b/i.test(lower);
+  const suggestAttachCurrentPage =
+    !suggestCompareTabs && /\b(this\s+page|current\s+page|this\s+article|this\s+website|webpage)\b/i.test(lower);
+
+  return {
+    prompt: cleaned,
+    suggestedTaskMode,
+    suggestAttachCurrentPage,
+    suggestCompareTabs,
+  };
+}
 
 const EXPLICIT_SEARCH_PREFIX = /^(?:search(?:\s+for)?|google|duckduckgo|look\s+up)\s+(.+)$/i;
 const EXPLICIT_OPEN_PREFIX = /^(?:open|go\s+to|visit|navigate\s+to)\s+(.+)$/i;
@@ -169,23 +207,79 @@ export function resolveNamedEntity<T extends { id: string; name: string }>(
  */
 export function classifyIntent(
   rawInput: string,
-  searchEngine: SearchEngineId = 'duckduckgo'
+  searchEngine: SearchEngineId = 'duckduckgo',
+  explicitMode: VerbIntentMode = 'auto'
 ): IntentResult {
   const trimmed = rawInput.trim();
   if (!trimmed) {
     return {
       kind: 'unsupported_ai',
       rawInput,
-      reason: 'Enter a URL, search query, or browser command.',
+      reason: 'Enter a URL, search query, browser command, or question.',
       label: 'Empty input',
     };
   }
 
-  // 1. Exact deterministic browser commands
+  // Explicit mode overrides bypass ambiguous heuristics cleanly (except scheme safety).
+  if (explicitMode === 'act') {
+    return {
+      kind: 'act_unavailable',
+      mode: 'act',
+      rawInput,
+      reason:
+        'Act mode (autonomous clicking/form submission) arrives in Phase 5 (Verb Autopilot). Phase 4 enables Navigate, Search, and read-only Ask.',
+      label: 'Act unavailable (Phase 5)',
+    };
+  }
+
+  if (explicitMode === 'ask') {
+    const details = inferAskTaskDetails(trimmed);
+    return {
+      kind: 'ask',
+      mode: 'ask',
+      rawInput,
+      ...details,
+      label: `Ask Verb: ${details.prompt.slice(0, 48)}`,
+    };
+  }
+
+  if (explicitMode === 'search') {
+    return {
+      kind: 'search',
+      mode: 'search',
+      rawInput,
+      query: trimmed,
+      engine: searchEngine,
+      searchUrl: buildSearchUrl(trimmed, searchEngine),
+      label: `Search ${searchEngine}: ${trimmed}`,
+    };
+  }
+
+  if (explicitMode === 'navigate') {
+    const candidate = normalizeExplicitUrlCandidate(trimmed);
+    if (candidate?.ok && candidate.url) {
+      return {
+        kind: 'url',
+        mode: 'navigate',
+        rawInput,
+        normalizedUrl: candidate.url,
+        label: `Navigate to ${candidate.url}`,
+      };
+    }
+    return {
+      kind: 'unsupported_ai',
+      rawInput,
+      reason: candidate?.reason || `Cannot navigate directly to "${trimmed}". Enter a valid http/https URL.`,
+      label: 'Invalid navigation target',
+    };
+  }
+
+  // 1. Exact deterministic browser commands (0 LLM)
   for (const entry of COMMAND_PATTERNS) {
     if (entry.pattern.test(trimmed)) {
       return {
         kind: 'command',
+        mode: 'command',
         rawInput,
         command: entry.command,
         label: entry.label,
@@ -198,6 +292,7 @@ export function classifyIntent(
   if (wsSwitch?.[1]) {
     return {
       kind: 'command',
+      mode: 'command',
       rawInput,
       command: 'switch_workspace',
       targetName: wsSwitch[1].trim(),
@@ -209,6 +304,7 @@ export function classifyIntent(
   if (wsCreate) {
     return {
       kind: 'command',
+      mode: 'command',
       rawInput,
       command: 'create_workspace',
       targetName: wsCreate[1]?.trim() || undefined,
@@ -220,6 +316,7 @@ export function classifyIntent(
   if (profSwitch?.[1]) {
     return {
       kind: 'command',
+      mode: 'command',
       rawInput,
       command: 'switch_profile',
       targetName: profSwitch[1].trim(),
@@ -235,6 +332,7 @@ export function classifyIntent(
     if (urlResult?.ok && urlResult.url) {
       return {
         kind: 'url',
+        mode: 'navigate',
         rawInput,
         normalizedUrl: urlResult.url,
         label: `Open ${urlResult.url}`,
@@ -256,6 +354,7 @@ export function classifyIntent(
     if (directUrl.ok && directUrl.url) {
       return {
         kind: 'url',
+        mode: 'navigate',
         rawInput,
         normalizedUrl: directUrl.url,
         label: `Navigate to ${directUrl.url}`,
@@ -275,6 +374,7 @@ export function classifyIntent(
     const query = searchMatch[1].trim();
     return {
       kind: 'search',
+      mode: 'search',
       rawInput,
       query,
       engine: searchEngine,
@@ -283,20 +383,34 @@ export function classifyIntent(
     };
   }
 
-  // 6. Unsupported Phase 3–5 AI / Autopilot prompts
-  if (AI_AGENT_INTENT_PREFIX.test(trimmed) || trimmed.startsWith('@ai ') || trimmed.startsWith('/ai ')) {
+  // 6. Autonomous Act prompts (blocked safely until Phase 5; NEVER converted to search)
+  if (ACT_UNAVAILABLE_PREFIX.test(trimmed)) {
     return {
-      kind: 'unsupported_ai',
+      kind: 'act_unavailable',
+      mode: 'act',
       rawInput,
       reason:
-        'AI Intelligence and Autopilot execution arrive in Phases 3–5. Phase 2 supports deterministic commands, URL navigation, web search, bookmarks, history, spaces, split view, and reader mode.',
-      label: 'AI / Agent (Phase 3–5)',
+        'Autonomous website actions (Act mode) arrive in Phase 5 (Verb Autopilot). Phase 4 supports Navigate, Search, and read-only Ask.',
+      label: 'Act unavailable (Phase 5)',
     };
   }
 
-  // 7. Default web search
+  // 7. Read-only Ask prompts -> Verb Intelligence sidebar
+  if (ASK_INTENT_PREFIX.test(trimmed)) {
+    const details = inferAskTaskDetails(trimmed);
+    return {
+      kind: 'ask',
+      mode: 'ask',
+      rawInput,
+      ...details,
+      label: `Ask: ${details.prompt.slice(0, 48)}`,
+    };
+  }
+
+  // 8. Default web search
   return {
     kind: 'search',
+    mode: 'search',
     rawInput,
     query: trimmed,
     engine: searchEngine,

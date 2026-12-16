@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@verb/context-engine": "workspace:*",
     "@verb/security": "workspace:*",
     "@verb/session-manager": "workspace:*",
     "@verb/shared-types": "workspace:*",

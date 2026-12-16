@@ -257,6 +257,92 @@ export const MIGRATIONS: Migration[] = [
       DROP TABLE IF EXISTS model_registry;
     `,
   },
+  {
+    version: 3,
+    name: '003_verb_intelligence',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        is_ephemeral INTEGER NOT NULL DEFAULT 0,
+        task_mode TEXT NOT NULL DEFAULT 'chat',
+        language_pref TEXT NOT NULL DEFAULT 'en',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS conversation_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL,
+        task_mode TEXT NOT NULL DEFAULT 'chat',
+        citations_json TEXT NOT NULL DEFAULT '[]',
+        grounding_note TEXT,
+        model_id TEXT,
+        provider TEXT,
+        stats_json TEXT,
+        error TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS conversation_sources (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        source_label TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        tab_id TEXT,
+        navigation_epoch INTEGER,
+        url TEXT,
+        title TEXT NOT NULL,
+        excerpt TEXT NOT NULL,
+        char_count INTEGER NOT NULL,
+        original_char_count INTEGER NOT NULL,
+        truncated INTEGER NOT NULL DEFAULT 0,
+        coverage_pct INTEGER NOT NULL DEFAULT 100,
+        redacted_count INTEGER NOT NULL DEFAULT 0,
+        trust_level TEXT NOT NULL DEFAULT 'untrusted_web',
+        stale INTEGER NOT NULL DEFAULT 0,
+        stale_reason TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        extracted_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS conversation_preferences (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        default_language TEXT NOT NULL DEFAULT 'en',
+        explain_depth TEXT NOT NULL DEFAULT 'detailed',
+        summary_length TEXT NOT NULL DEFAULT 'bullets',
+        write_tone TEXT NOT NULL DEFAULT 'professional',
+        retention_days INTEGER NOT NULL DEFAULT 90,
+        ephemeral_by_default INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS assistant_settings (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        sidebar_open INTEGER NOT NULL DEFAULT 0,
+        sidebar_width INTEGER NOT NULL DEFAULT 380,
+        locked_model_id TEXT,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_conversations_profile_updated ON conversations(profile_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_conv_messages_conv_created ON conversation_messages(conversation_id, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_conv_sources_conv ON conversation_sources(conversation_id, extracted_at ASC);
+    `,
+    downSql: `
+      DROP TABLE IF EXISTS assistant_settings;
+      DROP TABLE IF EXISTS conversation_preferences;
+      DROP TABLE IF EXISTS conversation_sources;
+      DROP TABLE IF EXISTS conversation_messages;
+      DROP TABLE IF EXISTS conversations;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): number[] {
