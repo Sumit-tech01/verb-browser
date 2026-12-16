@@ -67,32 +67,22 @@ Verb uses a strict **multi-process privilege separation** built on Electron:
 ```text
 verb-browser/
 ├── apps/
-│   ├── phase0-prototype/   # Minimal Phase 0 feasibility harness
-│   ├── desktop/            # Phase 1+ production Electron app (main, preload, renderer)
-│   └── website/            # Phase 11 Astro static site (verb.sumitjagtap.dev)
-├── packages/               # Added progressively as each module enters development
-│   ├── shared-types/
-│   ├── browser-core/
-│   ├── tab-manager/
-│   ├── session-manager/
-│   ├── intent-engine/
-│   ├── ai-runtime/
-│   ├── model-manager/
-│   ├── agent-engine/
-│   ├── agent-tools/
-│   ├── voice-engine/
-│   ├── workflow-engine/
-│   ├── memory-engine/
-│   ├── permission-engine/
-│   ├── security/
-│   ├── database/
-│   └── design-system/
-├── resources/
-│   ├── branding/
-│   ├── icons/
-│   ├── model-manifests/
-│   └── licenses/
+│   ├── phase0-prototype/   # Phase 0 feasibility harness (kept for regression)
+│   └── desktop/            # Phase 1+ production Electron app (main, preload, renderer)
+├── packages/               # Implemented Phase 1 foundation modules
+│   ├── shared-types/       # Domain types + Zod IPC schemas
+│   ├── security/           # URL validation, IPC sender guard, permissions, safeStorage check
+│   ├── intent-engine/      # Tier 1 deterministic URL/search/command parser
+│   ├── tab-manager/        # Tabs, groups, pinning, search, closed stack, resource disposal
+│   ├── session-manager/    # Persistent/private partitions, permission prompts, downloads
+│   ├── browser-core/       # WebContentsView lifecycle, zoom, find, fullscreen, shortcuts
+│   └── design-system/      # Carbon/Lime/Paper CSS tokens + reduced-motion support
 ├── docs/
+│   ├── compatibility/      # Live auth & website media matrices
+│   ├── benchmarks/         # Phase 1 baseline measurements
+│   └── reports/            # Phase reports
 └── tests/
+    ├── compatibility/      # Live Electron compat probe
+    └── end-to-end/         # Playwright desktop smoke & benchmark suites
 ```
-*(Per repository rules, empty `packages/*` directories are only created when implementation for that package begins.)*
+*(Remaining packages such as `ai-runtime`, `model-manager`, `agent-engine`, `voice-engine`, `database`, and `apps/website` will be added progressively in Phases 2–11.)*

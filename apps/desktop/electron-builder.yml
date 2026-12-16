@@ -1,0 +1,39 @@
+appId: dev.sumitjagtap.verb
+productName: Verb
+copyright: Copyright (c) 2026 Sumit Jagtap
+directories:
+  output: dist-installers
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+asar: true
+npmRebuild: false
+mac:
+  category: public.app-category.productivity
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+dmg:
+  title: Verb ${version}
+win:
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  category: Network;WebBrowser
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64

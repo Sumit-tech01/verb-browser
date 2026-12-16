@@ -5,7 +5,7 @@
 Verb is a local-first agentic AI web browser created by **Sumit Jagtap** ([verb.sumitjagtap.dev](https://verb.sumitjagtap.dev)).
 
 - **Model:** Freeware, local-first AI by default, private proprietary source code.
-- **Current Stage:** Phase 0 — Research, Architecture, & Minimal Feasibility Prototype.
+- **Current Stage:** Phase 1 — Production Browser Foundation (`apps/desktop`).
 
 ## Documentation
 
@@ -17,18 +17,26 @@ Verb is a local-first agentic AI web browser created by **Sumit Jagtap** ([verb.
 - [Roadmap](./docs/ROADMAP.md)
 - [Test Matrix](./docs/TEST_MATRIX.md)
 - [Progress Tracker](./docs/PROGRESS.md)
+- [Authentication Matrix](./docs/compatibility/AUTHENTICATION_MATRIX.md) & [Website Compatibility](./docs/compatibility/WEBSITE_COMPATIBILITY.md)
+- [Phase 1 Benchmarks](./docs/benchmarks/PHASE1_BASELINE.md) & [Phase 1 Report](./docs/reports/PHASE1_REPORT.md)
 - [Research Suite](./docs/research/) & [Architecture Decision Records](./docs/decisions/)
 
-## Phase 0 Prototype Commands
+## Commands
 
 ```bash
-# Install dependencies (using pnpm via npx if corepack pnpm shim is uncached)
-npx --yes pnpm@10 install
+# Install workspace dependencies (Corepack pins pnpm@10.34.10)
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install
 
-# Run automated Phase 0 feasibility verification in real Electron
-npx --yes pnpm@10 prototype:verify
+# Launch Verb Desktop in development mode
+pnpm dev
 
-# Launch the interactive Phase 0 prototype window
-npx --yes pnpm@10 prototype:start
+# Build production desktop bundle & run all unit + type checks
+pnpm typecheck && pnpm test && pnpm build
+
+# Run E2E smoke test & benchmarks against built desktop app
+node tests/end-to-end/desktop-smoke.mjs
+node tests/end-to-end/benchmark-phase1.mjs
+
+# Phase 0 feasibility prototype regression suite
+pnpm prototype:lint && pnpm prototype:verify
 ```
-# verb-browser

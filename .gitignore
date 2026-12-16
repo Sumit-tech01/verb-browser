@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-installers/
 out/
 release/
 *.log
@@ -11,3 +12,7 @@ release/
 *.sqlite-shm
 *.gguf
 apps/phase0-prototype/.verb-proto-userdata/
+tests/**/.compat-*
+tests/**/.smoke-*
+tests/**/.bench-*
+docs/reports/screenshots/

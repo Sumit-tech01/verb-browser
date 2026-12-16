@@ -50,3 +50,10 @@ Every `BrowserWindow` and `WebContentsView` MUST enforce:
 - **Log Redaction:** Execution logs and `Verb Proof` receipts redact bearer tokens, email/phone patterns where configured, and never capture password field values.
 - **Model & Binary Integrity:** Every downloaded GGUF/voice model and release installer must verify against a pinned SHA-256 checksum (and cryptographic signature for app updates before enabling auto-updates).
 - **Zero Default Telemetry:** No background analytics or browsing data leaves the machine.
+
+---
+
+## 5. Phase 1 Implemented Security Baseline (`@verb/security`, `@verb/session-manager`, `apps/desktop`)
+- All IPC handlers validate sender identity (`isTrustedChromeSender` checking `webContents.id`, `mainFrame`, and trusted origin) and parse inputs with strict Zod schemas from `@verb/shared-types`.
+- Autonomous agent execution (`webContents.debugger` / CDP automation) is **disabled** in `apps/desktop` during Phase 1 until Phase 5–6 permission and receipt verification systems are complete.
+- `SessionManager` enforces per-partition permissions, auto-denies `usb`/`hid`/`serial`/`midi`/`openExternal`, prompts explicitly for `media`/`geolocation`/`notifications`, and clears ephemeral private session storage/cache on window disposal.

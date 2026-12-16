@@ -1,0 +1,45 @@
+:root,
+[data-theme='dark'] {
+  --verb-bg: #111111;
+  --verb-surface: #181818;
+  --verb-surface-elevated: #202020;
+  --verb-border: #2a2a2a;
+  --verb-text: #f5f5f5;
+  --verb-text-muted: #737373;
+  --verb-accent: #a3e635;
+  --verb-accent-ink: #111111;
+  --verb-danger: #ef4444;
+  --verb-warning: #f59e0b;
+}
+
+[data-theme='light'] {
+  --verb-bg: #f5f5f5;
+  --verb-surface: #ffffff;
+  --verb-surface-elevated: #ebebeb;
+  --verb-border: #dcdcdc;
+  --verb-text: #111111;
+  --verb-text-muted: #737373;
+  --verb-accent: #a3e635;
+  --verb-accent-ink: #111111;
+  --verb-danger: #dc2626;
+  --verb-warning: #d97706;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+[data-reduced-motion='true'] *,
+[data-reduced-motion='true'] *::before,
+[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

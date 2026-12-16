@@ -11,8 +11,8 @@
 
 | Phase | Name | Primary Deliverables | Exit Gate |
 | :--- | :--- | :--- | :--- |
-| **Phase 0** | **Research & Feasibility** | 9 research docs, PRD, Architecture, Security, Design System, ADRs, AGENTS.md, Progress tracker, minimal Electron `WebContentsView` + CDP + Ollama prototype | Prototype runs & validated; founder approves Phase 1 |
-| **Phase 1** | **Core Browser Foundation** | `apps/desktop`, `browser-core`, `tab-manager`, `session-manager`, `intent-engine` (Tier 1), `security` baseline, horizontal/vertical tabs, back/forward/reload/stop, persistent sessions | Traditional browsing & multi-tab tests pass |
+| **Phase 0** | **Research & Feasibility** | 9 research docs, PRD, Architecture, Security, Design System, ADRs, AGENTS.md, Progress tracker, minimal Electron `WebContentsView` + CDP + Ollama prototype | **Completed (`fee080e`)** — Prototype validated; founder conditionally approved Phase 1 |
+| **Phase 1** | **Core Browser Foundation** | `apps/desktop`, `browser-core`, `tab-manager`, `session-manager`, `intent-engine` (Tier 1), `security` baseline, `design-system`, `shared-types`, auth/media compatibility matrices, benchmarks | **Implemented & Tested (macOS x64)** — Awaiting founder review for Phase 2 |
 | **Phase 2** | **Traditional Browser Experience** | SQLite migrations (`database`), bookmarks, history, downloads, profiles, private browsing, session restore, shortcuts, themes, reader mode, split-screen, DevTools | Full browser test suite green; private mode isolation verified |
 | **Phase 3** | **Local AI Runtime** | `model-manager`, `ai-runtime` (`node-llama-cpp` UtilityProcess + Ollama adapter), `Verb Pulse` hardware detector, SHA-256 model downloads, streaming & cancellation | First local model loads, streams, cancels & unloads cleanly |
 | **Phase 4** | **Verb Intelligence** | AI sidebar, page understanding, `Verb Lens` selection actions, PDF reading, multi-tab context, citations, conversation history | Citations verified; zero private-mode leakage |

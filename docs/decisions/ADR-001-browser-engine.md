@@ -22,6 +22,7 @@ Select **Electron using `WebContentsView`** for Phases 0–2+.
 - **Velocity & Isolation:** `WebContentsView` separates browser chrome UI from untrusted websites with native OS sandboxing and exposes CDP `1.3` internally via `webContents.debugger` without opening a TCP debugging port.
 
 ## Consequences & Known Risks
-- **Google OAuth (`accounts.google.com`):** Embedded webviews trigger Google's `403 disallowed_useragent` check. Verb will document this honestly, test real compatibility, never bypass security policies, and keep the `browser-core` abstraction clean so a Chromium/CEF-chrome-runtime backend remains swappable if needed in later phases.
-- **Codecs/DRM:** Stock Electron excludes H.264/AAC and Widevine DRM.
-- **Bundle & Memory Overhead:** ~150–250 MB installer baseline and higher baseline RAM than pure C++ shells, mitigated via automatic tab suspension.
+- **Google OAuth (`accounts.google.com`):** Phase 1 live probe (`tests/compatibility/compat-probe.mjs`) confirmed direct `https://accounts.google.com/` and `https://mail.google.com/` render the `WebLiteSignIn` identifier form in Electron `45.7.0` (`Chromium 156.0.8078.129`), while third-party `"Continue with Google"` OAuth and post-identifier verification remain at risk of Google's `403 disallowed_useragent` / embedded-browser check. Verb documents this honestly, preserves stock User-Agent strings, and keeps `@verb/browser-core` cleanly decoupled.
+- **Client Redirect Aborts (`ERR_ABORTED -3`):** Phase 1 live probe observed YouTube emitting `did-fail-load` (`-3`) during initial `?themeRefresh=1` self-redirect; `@verb/browser-core` ignores `-3` while surfacing all genuine load errors.
+- **Codecs/DRM:** On macOS `darwin-x64`, `HTMLMediaElement.canPlayType()` reported `"probably"` for H.264, VP9, AV1, AAC, Opus, and MP3; Windows/Linux H.264/AAC availability remains untested, and Widevine DRM is absent in stock Electron.
+- **Bundle & Memory Overhead:** Observed Phase 1 baseline is `298.6 MB` idle (`4` processes) and `909.5 MB` at 10 tabs, dropping cleanly to `400.6 MB` (`5` processes) when 9 tabs close.

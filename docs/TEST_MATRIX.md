@@ -43,3 +43,20 @@
 - Live Google OAuth (`accounts.google.com`) and GitHub OAuth sign-in inside `WebContentsView` (deferred to Phase 1/2 real-auth compatibility matrix; policy restriction `403 disallowed_useragent` documented from primary sources).
 - Windows x64 and Linux x64/ARM64 runtime execution (only `darwin-x64` hardware available locally).
 - Voice (`whisper.cpp` / Silero / Kokoro) and `node-llama-cpp` native addon packaging (scheduled for Phases 3 and 7).
+
+---
+
+## 3. Phase 1 Production Verification Log
+
+**Run Date:** 2026-12-16  
+**Environment:** macOS `26.7.3` (`darwin-x64`), Intel Core i7-9750H, 16 GB RAM, Electron `45.7.0` / Chromium `156.0.8078.129`.
+
+| Suite / Check | Outcome | Observed Evidence |
+| :--- | :--- | :--- |
+| TypeScript (`pnpm typecheck`) | **PASS** | 9/9 workspace TypeScript checks clean (`strict: true`, `noUncheckedIndexedAccess: true`). |
+| Vitest Unit Suites (`pnpm test`) | **PASS (20/20)** | `shared-types` (2), `security` (5), `intent-engine` (5), `tab-manager` (2), `session-manager` (2), `browser-core` (3), `desktop` (1). |
+| Phase 0 Regression (`pnpm prototype:verify`) | **PASS (7/7)** | All 7 Phase 0 feasibility checks pass (`qwen3.5:2b` warm `6,385 ms`). |
+| Desktop E2E Smoke (`desktop-smoke.mjs`) | **PASS (6/6)** | Startup with Ollama disabled, `WebContentsView` isolation (`verbBrowser=undefined`), vertical tabs + light mode, `ERR_UNSAFE_PORT (-312)` error screen, unsupported AI notice, Private Window cookie isolation. |
+| Auth & Website Probe (`compat-probe.mjs`) | **PASS (Render) / Pending (Live Auth)** | Rendered Google Accounts, Gmail, GitHub, LinkedIn, Microsoft, YouTube (`ERR_ABORTED -3` handled), local cookie auth, HTML5 codecs, WebRTC, PDF (`application/pdf`), `will-download`. Live third-party credential logins pending user participation. |
+| Benchmarks (`benchmark-phase1.mjs`) | **MEASURED** | Cold `1,067 ms`, Warm `1,087 ms`, Idle `298.6 MB` (`0.1%` CPU), 10 tabs `909.5 MB` → `400.6 MB` after closing 9 tabs, Tab switch `9.0 ms`, Shutdown `202 ms`. |
+| Unpacked Build (`pack:dir`) | **PASS** | Produced unsigned `apps/desktop/dist-installers/mac/Verb.app` (`darwin-x64`). |
