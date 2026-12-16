@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import {
+  Columns2,
   Copy,
   FolderPlus,
   Globe,
+  Layers,
   Loader2,
+  Moon,
   Pin,
   PinOff,
   Plus,
@@ -12,7 +15,14 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { TabGroup, TabLayoutMode, TabSnapshot } from '@verb/shared-types';
+import type {
+  ActivePanelId,
+  ProfileRecord,
+  TabGroup,
+  TabLayoutMode,
+  TabSnapshot,
+  WorkspaceRecord,
+} from '@verb/shared-types';
 
 interface TabStripProps {
   tabs: TabSnapshot[];
@@ -22,6 +32,10 @@ interface TabStripProps {
   isPrivateWindow: boolean;
   canReopenClosed: boolean;
   isMac: boolean;
+  activeProfile: ProfileRecord;
+  activeWorkspace: WorkspaceRecord;
+  workspaces: WorkspaceRecord[];
+  onOpenPanel: (panel: ActivePanelId) => void;
 }
 
 const GROUP_DOT_CLASSES: Record<TabGroup['color'], string> = {
@@ -40,6 +54,10 @@ export function TabStrip({
   isPrivateWindow,
   canReopenClosed,
   isMac,
+  activeProfile,
+  activeWorkspace,
+  workspaces,
+  onOpenPanel,
 }: TabStripProps) {
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -73,7 +91,7 @@ export function TabStrip({
               verb<span className="text-[#A3E635]">.</span>
             </span>
             {isPrivateWindow && (
-              <span className="ml-1 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 font-mono">
+              <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 font-mono">
                 <Shield className="w-2.5 h-2.5" /> PRIV
               </span>
             )}
@@ -99,6 +117,35 @@ export function TabStrip({
             </button>
           </div>
         </div>
+
+        {!isPrivateWindow && (
+          <div
+            className="px-2 py-1.5 border-b flex items-center gap-1.5 text-[11px]"
+            style={{ borderColor: 'var(--verb-border)' }}
+          >
+            <button
+              type="button"
+              onClick={() => onOpenPanel('spaces')}
+              className="flex-1 flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--verb-surface-elevated)] truncate text-left"
+              title="Switch Workspace"
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeWorkspace.color }}
+              />
+              <span className="truncate font-medium">{activeWorkspace.name}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPanel('profiles')}
+              className="px-2 py-1 rounded border text-[10px] font-mono truncate max-w-[82px]"
+              style={{ borderColor: 'var(--verb-border)' }}
+              title="Switch Profile"
+            >
+              {activeProfile.name}
+            </button>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1 tab-scroll" role="tablist">
           {groups.map((grp) => (
@@ -137,7 +184,7 @@ export function TabStrip({
                   active
                     ? 'bg-[var(--verb-surface-elevated)] border-[#A3E635] text-[var(--verb-text)]'
                     : 'bg-transparent border-transparent hover:bg-[var(--verb-surface)] text-[var(--verb-text-muted)] hover:text-[var(--verb-text)]'
-                }`}
+                } ${tab.isSuspended ? 'opacity-65' : ''}`}
               >
                 <TabIcon tab={tab} />
                 <span className="truncate flex-1">{tab.title || 'New Tab'}</span>
@@ -158,6 +205,9 @@ export function TabStrip({
                   <TabContextMenu
                     tab={tab}
                     groups={groups}
+                    workspaces={workspaces}
+                    activeWorkspaceId={activeWorkspace.id}
+                    isPrivateWindow={isPrivateWindow}
                     onCloseMenu={() => setMenuTabId(null)}
                   />
                 )}
@@ -183,10 +233,24 @@ export function TabStrip({
         <span className="font-bold tracking-tight text-sm">
           verb<span className="text-[#A3E635]">.</span>
         </span>
-        {isPrivateWindow && (
+        {isPrivateWindow ? (
           <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 font-mono">
             <Shield className="w-2.5 h-2.5" /> PRIVATE
           </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onOpenPanel('spaces')}
+            className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border hover:bg-[var(--verb-surface-elevated)] font-mono"
+            style={{ borderColor: 'var(--verb-border)' }}
+            title={`Workspace: ${activeWorkspace.name} (click to switch)`}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full"
+              style={{ backgroundColor: activeWorkspace.color }}
+            />
+            {activeWorkspace.name}
+          </button>
         )}
       </div>
 
@@ -215,12 +279,12 @@ export function TabStrip({
                 setMenuTabId(menuTabId === tab.id ? null : tab.id);
               }}
               className={`group relative flex items-center gap-1.5 h-[28px] px-2.5 rounded-md cursor-pointer border text-xs transition-colors shrink-0 ${
-                tab.isPinned ? 'w-[38px] justify-center px-1' : 'min-w-[124px] max-w-[210px]'
+                tab.isPinned ? 'w-[38px] justify-center px-1' : 'min-w-[120px] max-w-[205px]'
               } ${
                 active
                   ? 'bg-[var(--verb-surface-elevated)] border-[#A3E635] text-[var(--verb-text)]'
                   : 'bg-[var(--verb-surface)] border-[var(--verb-border)] text-[var(--verb-text-muted)] hover:text-[var(--verb-text)]'
-              }`}
+              } ${tab.isSuspended ? 'opacity-65' : ''}`}
               title={tab.title || tab.url}
             >
               {grp && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${GROUP_DOT_CLASSES[grp.color]}`} />}
@@ -246,6 +310,9 @@ export function TabStrip({
                 <TabContextMenu
                   tab={tab}
                   groups={groups}
+                  workspaces={workspaces}
+                  activeWorkspaceId={activeWorkspace.id}
+                  isPrivateWindow={isPrivateWindow}
                   onCloseMenu={() => setMenuTabId(null)}
                 />
               )}
@@ -283,6 +350,9 @@ function TabIcon({ tab }: { tab: TabSnapshot }) {
   if (tab.isLoading) {
     return <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-[#A3E635]" />;
   }
+  if (tab.isSuspended) {
+    return <Moon className="w-3.5 h-3.5 shrink-0 opacity-70" />;
+  }
   if (tab.faviconUrl) {
     return (
       <img
@@ -298,15 +368,21 @@ function TabIcon({ tab }: { tab: TabSnapshot }) {
 function TabContextMenu({
   tab,
   groups,
+  workspaces,
+  activeWorkspaceId,
+  isPrivateWindow,
   onCloseMenu,
 }: {
   tab: TabSnapshot;
   groups: TabGroup[];
+  workspaces: WorkspaceRecord[];
+  activeWorkspaceId: string;
+  isPrivateWindow: boolean;
   onCloseMenu: () => void;
 }) {
   return (
     <div
-      className="fixed z-50 mt-32 w-48 rounded-lg border shadow-xl p-1 text-xs"
+      className="fixed z-50 mt-36 w-52 rounded-lg border shadow-xl p-1 text-xs"
       style={{
         backgroundColor: 'var(--verb-surface)',
         borderColor: 'var(--verb-border)',
@@ -339,6 +415,17 @@ function TabContextMenu({
       <button
         type="button"
         onClick={() => {
+          void window.verbBrowser.openSplitView({ rightTabId: tab.id });
+          onCloseMenu();
+        }}
+        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--verb-surface-elevated)] text-left"
+      >
+        <Columns2 className="w-3.5 h-3.5" />
+        Open in split right
+      </button>
+      <button
+        type="button"
+        onClick={() => {
           const title = `Group ${groups.length + 1}`;
           void window.verbBrowser.createGroup(title, 'lime', tab.id);
           onCloseMenu();
@@ -360,6 +447,24 @@ function TabContextMenu({
           Remove from group
         </button>
       )}
+      {!isPrivateWindow &&
+        workspaces
+          .filter((w) => w.id !== activeWorkspaceId)
+          .slice(0, 4)
+          .map((ws) => (
+            <button
+              key={ws.id}
+              type="button"
+              onClick={() => {
+                void window.verbBrowser.moveTabToWorkspace(tab.id, ws.id);
+                onCloseMenu();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded hover:bg-[var(--verb-surface-elevated)] text-left"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Move to {ws.name}
+            </button>
+          ))}
     </div>
   );
 }

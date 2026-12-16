@@ -1,20 +1,45 @@
-import { app, ipcMain, Menu } from 'electron';
+import { app, dialog, ipcMain, Menu, session } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isTrustedChromeSender } from '@verb/security';
+import { VerbDatabase } from '@verb/database';
+import { isTrustedChromeSender, sanitizeUntrustedFilename } from '@verb/security';
 import { SessionManager } from '@verb/session-manager';
 import {
   AssignGroupInputSchema,
+  BookmarkCreateSchema,
+  BookmarkFolderCreateSchema,
+  BookmarkIdSchema,
+  BookmarkImportHtmlSchema,
+  BookmarkUpdateSchema,
   CreateGroupInputSchema,
   CreateTabInputSchema,
+  DownloadActionSchema,
   FindInputSchema,
+  HistoryClearRangeSchema,
+  HistoryDeleteIdsSchema,
+  HistoryQuerySchema,
+  MoveTabWorkspaceSchema,
   NavigateInputSchema,
   OverlayBoundsInputSchema,
   PermissionDecisionSchema,
+  ProfileCreateSchema,
+  ProfileIdSchema,
+  ProfileUpdateSchema,
+  ReaderScrollSchema,
   ReorderTabInputSchema,
+  RevokePermissionSchema,
+  SiteOriginSchema,
+  SplitAssignTabSchema,
+  SplitFocusSchema,
+  SplitOpenSchema,
+  SplitRatioSchema,
   TabIdInputSchema,
   ToggleGroupCollapseSchema,
   UpdateSettingsSchema,
+  WorkspaceCreateSchema,
+  WorkspaceIdSchema,
+  WorkspaceUpdateSchema,
   ZoomActionSchema,
 } from '@verb/shared-types';
 import { BrowserWindowController, resolveDesktopPaths } from './browser-controller.js';
@@ -27,6 +52,7 @@ if (process.env.VERB_USER_DATA_DIR) {
 }
 
 const controllers = new Map<number, BrowserWindowController>();
+let db: VerbDatabase;
 let settingsStore: SettingsStore;
 const sessionManager = new SessionManager();
 
@@ -46,18 +72,26 @@ function resolveTrustedController(event: Electron.IpcMainInvokeEvent): BrowserWi
   throw new Error('Unauthorized IPC sender rejected by Verb Guard.');
 }
 
-function createWindow(isPrivateWindow: boolean, initialUrl?: string): BrowserWindowController {
+function createWindow(
+  isPrivateWindow: boolean,
+  options: { profileId?: string; initialUrl?: string } = {}
+): BrowserWindowController {
   const paths = resolveDesktopPaths(__dirname);
   const ctrl = new BrowserWindowController({
     isPrivateWindow,
-    initialUrl,
+    initialProfileId: options.profileId,
+    initialUrl: options.initialUrl,
     preloadPath: paths.preloadPath,
     rendererHtmlPath: paths.rendererHtmlPath,
     rendererDevUrl: paths.rendererDevUrl,
+    db,
     settingsStore,
     sessionManager,
     onOpenPrivateWindow: () => {
       createWindow(true);
+    },
+    onOpenProfileWindow: (profileId) => {
+      createWindow(false, { profileId });
     },
     onClosed: (winId) => {
       controllers.delete(winId);
@@ -72,6 +106,12 @@ function getFocusedController(): BrowserWindowController | null {
     if (!ctrl.win.isDestroyed() && ctrl.win.isFocused()) return ctrl;
   }
   return Array.from(controllers.values())[0] ?? null;
+}
+
+function broadcastAllControllers(): void {
+  for (const ctrl of controllers.values()) {
+    ctrl.broadcastState();
+  }
 }
 
 function registerApplicationMenu(): void {
@@ -96,16 +136,8 @@ function registerApplicationMenu(): void {
     {
       label: 'File',
       submenu: [
-        {
-          label: 'New Tab',
-          accelerator: 'CmdOrCtrl+T',
-          click: () => getFocusedController()?.createTab(),
-        },
-        {
-          label: 'New Private Window',
-          accelerator: 'CmdOrCtrl+Shift+N',
-          click: () => createWindow(true),
-        },
+        { label: 'New Tab', accelerator: 'CmdOrCtrl+T', click: () => getFocusedController()?.createTab() },
+        { label: 'New Private Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => createWindow(true) },
         {
           label: 'Reopen Closed Tab',
           accelerator: 'CmdOrCtrl+Shift+T',
@@ -114,7 +146,7 @@ function registerApplicationMenu(): void {
         {
           label: 'Close Tab',
           accelerator: 'CmdOrCtrl+W',
-          click: () => getFocusedController()?.executeDeterministicCommand('close_tab'),
+          click: () => void getFocusedController()?.executeDeterministicCommand('close_tab'),
         },
       ],
     },
@@ -132,7 +164,7 @@ function registerApplicationMenu(): void {
         {
           label: 'Find in Page',
           accelerator: 'CmdOrCtrl+F',
-          click: () => getFocusedController()?.executeDeterministicCommand('focus_find'),
+          click: () => void getFocusedController()?.executeDeterministicCommand('focus_find'),
         },
       ],
     },
@@ -150,26 +182,15 @@ function registerApplicationMenu(): void {
           click: () => getFocusedController()?.win.webContents.send('verb:ui-focus', 'palette'),
         },
         {
-          label: 'Reload',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => getFocusedController()?.reload(),
+          label: 'Bookmark This Page',
+          accelerator: 'CmdOrCtrl+D',
+          click: () => void getFocusedController()?.executeDeterministicCommand('bookmark_page'),
         },
+        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => getFocusedController()?.reload() },
         { type: 'separator' },
-        {
-          label: 'Zoom In',
-          accelerator: 'CmdOrCtrl+=',
-          click: () => getFocusedController()?.setZoom('in'),
-        },
-        {
-          label: 'Zoom Out',
-          accelerator: 'CmdOrCtrl+-',
-          click: () => getFocusedController()?.setZoom('out'),
-        },
-        {
-          label: 'Reset Zoom',
-          accelerator: 'CmdOrCtrl+0',
-          click: () => getFocusedController()?.setZoom('reset'),
-        },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => getFocusedController()?.setZoom('in') },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => getFocusedController()?.setZoom('out') },
+        { label: 'Reset Zoom', accelerator: 'CmdOrCtrl+0', click: () => getFocusedController()?.setZoom('reset') },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -177,15 +198,13 @@ function registerApplicationMenu(): void {
     {
       label: 'History',
       submenu: [
+        { label: 'Back', accelerator: isMac ? 'Cmd+[' : 'Alt+Left', click: () => getFocusedController()?.goBack() },
+        { label: 'Forward', accelerator: isMac ? 'Cmd+]' : 'Alt+Right', click: () => getFocusedController()?.goForward() },
+        { type: 'separator' },
         {
-          label: 'Back',
-          accelerator: isMac ? 'Cmd+[' : 'Alt+Left',
-          click: () => getFocusedController()?.goBack(),
-        },
-        {
-          label: 'Forward',
-          accelerator: isMac ? 'Cmd+]' : 'Alt+Right',
-          click: () => getFocusedController()?.goForward(),
+          label: 'Show History',
+          accelerator: isMac ? 'Cmd+Y' : 'Ctrl+H',
+          click: () => void getFocusedController()?.executeDeterministicCommand('show_history'),
         },
       ],
     },
@@ -194,164 +213,457 @@ function registerApplicationMenu(): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('verb:state:get', (event) => {
-    return resolveTrustedController(event).getState();
-  });
-
-  ipcMain.handle('verb:tab:create', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const input = CreateTabInputSchema.parse(raw ?? {});
-    return { tabId: ctrl.createTab(input) };
-  });
-
-  ipcMain.handle('verb:tab:switch', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const { tabId } = TabIdInputSchema.parse(raw);
-    return { ok: ctrl.switchTab(tabId) };
-  });
-
+  // ---- Core Window & Tab Handlers ----
+  ipcMain.handle('verb:state:get', (event) => resolveTrustedController(event).getState());
+  ipcMain.handle('verb:tab:create', (event, raw) => ({
+    tabId: resolveTrustedController(event).createTab(CreateTabInputSchema.parse(raw ?? {})),
+  }));
+  ipcMain.handle('verb:tab:switch', (event, raw) => ({
+    ok: resolveTrustedController(event).switchTab(TabIdInputSchema.parse(raw).tabId),
+  }));
   ipcMain.handle('verb:tab:close', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const { tabId } = TabIdInputSchema.parse(raw);
-    ctrl.closeTab(tabId);
+    resolveTrustedController(event).closeTab(TabIdInputSchema.parse(raw).tabId);
     return { ok: true };
   });
-
-  ipcMain.handle('verb:tab:duplicate', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const { tabId } = TabIdInputSchema.parse(raw);
-    return { tabId: ctrl.duplicateTab(tabId) };
-  });
-
-  ipcMain.handle('verb:tab:reopen', (event) => {
-    const ctrl = resolveTrustedController(event);
-    return { tabId: ctrl.reopenClosedTab() };
-  });
-
+  ipcMain.handle('verb:tab:duplicate', (event, raw) => ({
+    tabId: resolveTrustedController(event).duplicateTab(TabIdInputSchema.parse(raw).tabId),
+  }));
+  ipcMain.handle('verb:tab:reopen', (event) => ({
+    tabId: resolveTrustedController(event).reopenClosedTab(),
+  }));
   ipcMain.handle('verb:tab:pin', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const { tabId } = TabIdInputSchema.parse(raw);
-    ctrl.togglePinTab(tabId);
+    resolveTrustedController(event).togglePinTab(TabIdInputSchema.parse(raw).tabId);
     return { ok: true };
   });
-
   ipcMain.handle('verb:tab:reorder', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
     const { tabId, targetIndex } = ReorderTabInputSchema.parse(raw);
-    ctrl.reorderTab(tabId, targetIndex);
+    resolveTrustedController(event).reorderTab(tabId, targetIndex);
     return { ok: true };
   });
-
   ipcMain.handle('verb:group:create', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
     const { title, color, tabId } = CreateGroupInputSchema.parse(raw);
-    ctrl.createGroup(title, color, tabId);
+    resolveTrustedController(event).createGroup(title, color, tabId);
     return { ok: true };
   });
-
   ipcMain.handle('verb:group:assign', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
     const { tabId, groupId } = AssignGroupInputSchema.parse(raw);
-    ctrl.assignGroup(tabId, groupId);
+    resolveTrustedController(event).assignGroup(tabId, groupId);
     return { ok: true };
   });
-
   ipcMain.handle('verb:group:toggle-collapse', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const { groupId } = ToggleGroupCollapseSchema.parse(raw);
-    ctrl.toggleGroupCollapsed(groupId);
+    resolveTrustedController(event).toggleGroupCollapsed(ToggleGroupCollapseSchema.parse(raw).groupId);
     return { ok: true };
   });
 
+  // ---- Navigation, Intent, Zoom, Find ----
   ipcMain.handle('verb:intent:submit', async (event, raw) => {
-    const ctrl = resolveTrustedController(event);
     const { input, tabId } = NavigateInputSchema.parse(raw);
-    return await ctrl.submitIntent(input, tabId);
+    return await resolveTrustedController(event).submitIntent(input, tabId);
   });
-
   ipcMain.handle('verb:nav:back', (event) => {
     resolveTrustedController(event).goBack();
     return { ok: true };
   });
-
   ipcMain.handle('verb:nav:forward', (event) => {
     resolveTrustedController(event).goForward();
     return { ok: true };
   });
-
   ipcMain.handle('verb:nav:reload', (event) => {
     resolveTrustedController(event).reload();
     return { ok: true };
   });
-
   ipcMain.handle('verb:nav:stop', (event) => {
     resolveTrustedController(event).stopLoading();
     return { ok: true };
   });
-
-  ipcMain.handle('verb:nav:zoom', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const { direction } = ZoomActionSchema.parse(raw);
-    return { zoomFactor: ctrl.setZoom(direction) };
-  });
-
+  ipcMain.handle('verb:nav:zoom', (event, raw) => ({
+    zoomFactor: resolveTrustedController(event).setZoom(ZoomActionSchema.parse(raw).direction),
+  }));
   ipcMain.handle('verb:find:search', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
     const { query, forward, findNext } = FindInputSchema.parse(raw);
-    ctrl.findInPage(query, forward ?? true, findNext ?? false);
+    resolveTrustedController(event).findInPage(query, forward ?? true, findNext ?? false);
     return { ok: true };
   });
-
   ipcMain.handle('verb:find:close', (event) => {
     resolveTrustedController(event).closeFind();
     return { ok: true };
   });
-
   ipcMain.handle('verb:permission:resolve', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
     const { promptId, allow } = PermissionDecisionSchema.parse(raw);
-    return { ok: ctrl.resolvePermission(promptId, allow) };
+    return { ok: resolveTrustedController(event).resolvePermission(promptId, allow) };
   });
-
   ipcMain.handle('verb:settings:update', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const patch = UpdateSettingsSchema.parse(raw);
-    ctrl.updateSettings(patch);
+    resolveTrustedController(event).updateSettings(UpdateSettingsSchema.parse(raw));
     return { ok: true };
   });
-
   ipcMain.handle('verb:ui:insets', (event, raw) => {
-    const ctrl = resolveTrustedController(event);
-    const insets = OverlayBoundsInputSchema.parse(raw);
-    ctrl.setLayoutInsets(insets);
+    resolveTrustedController(event).setLayoutInsets(OverlayBoundsInputSchema.parse(raw));
     return { ok: true };
   });
-
   ipcMain.handle('verb:window:private', (event) => {
     resolveTrustedController(event);
-    const win = createWindow(true);
-    return { windowId: win.windowId };
+    return { windowId: createWindow(true).windowId };
+  });
+  ipcMain.handle('verb:window:fullscreen', (event) => {
+    void resolveTrustedController(event).executeDeterministicCommand('toggle_fullscreen');
+    return { ok: true };
   });
 
-  ipcMain.handle('verb:window:fullscreen', (event) => {
-    const ctrl = resolveTrustedController(event);
-    ctrl.executeDeterministicCommand('toggle_fullscreen');
+  // ---- Phase 2: Session & Crash Recovery ----
+  ipcMain.handle('verb:session:restore', (event) => ({
+    restored: resolveTrustedController(event).restoreLastSession(),
+  }));
+  ipcMain.handle('verb:session:dismiss-recovery', (event) => {
+    resolveTrustedController(event).dismissCrashRecovery();
     return { ok: true };
+  });
+
+  // ---- Phase 2: History ----
+  ipcMain.handle('verb:history:query', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const filter = HistoryQuerySchema.parse(raw ?? {});
+    return db.queryHistory(ctrl.getActiveProfileId(), filter);
+  });
+  ipcMain.handle('verb:history:delete-ids', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { ids } = HistoryDeleteIdsSchema.parse(raw);
+    return { deleted: db.deleteHistoryEntries(ctrl.getActiveProfileId(), ids) };
+  });
+  ipcMain.handle('verb:history:delete-range', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { startTime, endTime } = HistoryClearRangeSchema.parse(raw);
+    return { deleted: db.deleteHistoryRange(ctrl.getActiveProfileId(), startTime, endTime) };
+  });
+  ipcMain.handle('verb:history:clear', (event) => {
+    const ctrl = resolveTrustedController(event);
+    return { deleted: db.clearHistory(ctrl.getActiveProfileId()) };
+  });
+  ipcMain.handle('verb:history:export', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    const json = db.exportHistoryJson(ctrl.getActiveProfileId());
+    const result = await dialog.showSaveDialog(ctrl.win, {
+      defaultPath: sanitizeUntrustedFilename('verb-history-export.json'),
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) return { saved: false };
+    fs.writeFileSync(result.filePath, json, 'utf8');
+    return { saved: true, filePath: result.filePath };
+  });
+
+  // ---- Phase 2: Bookmarks ----
+  ipcMain.handle('verb:bookmarks:create', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = BookmarkCreateSchema.parse(raw);
+    const res = db.createBookmark(ctrl.getActiveProfileId(), input);
+    ctrl.broadcastState();
+    return res;
+  });
+  ipcMain.handle('verb:bookmarks:update', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = BookmarkUpdateSchema.parse(raw);
+    const updated = db.updateBookmark(ctrl.getActiveProfileId(), input);
+    ctrl.broadcastState();
+    return { updated };
+  });
+  ipcMain.handle('verb:bookmarks:delete', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { id } = BookmarkIdSchema.parse(raw);
+    const deleted = db.deleteBookmark(ctrl.getActiveProfileId(), id);
+    ctrl.broadcastState();
+    return { deleted };
+  });
+  ipcMain.handle('verb:bookmarks:create-folder', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { title, parentId } = BookmarkFolderCreateSchema.parse(raw);
+    const folder = db.createBookmarkFolder(ctrl.getActiveProfileId(), title, parentId ?? null);
+    ctrl.broadcastState();
+    return { folder };
+  });
+  ipcMain.handle('verb:bookmarks:delete-folder', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { id } = BookmarkIdSchema.parse(raw);
+    const deleted = db.deleteBookmarkFolder(ctrl.getActiveProfileId(), id);
+    ctrl.broadcastState();
+    return { deleted };
+  });
+  ipcMain.handle('verb:bookmarks:preview-import', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { html } = BookmarkImportHtmlSchema.parse(raw);
+    return db.previewBookmarkHtmlImport(ctrl.getActiveProfileId(), html);
+  });
+  ipcMain.handle('verb:bookmarks:import-html', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { html, skipDuplicates } = BookmarkImportHtmlSchema.parse(raw);
+    const res = db.importBookmarksFromHtml(
+      ctrl.getActiveProfileId(),
+      html,
+      skipDuplicates ?? true
+    );
+    ctrl.broadcastState();
+    return res;
+  });
+  ipcMain.handle('verb:bookmarks:export-html', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    const html = db.exportBookmarksHtml(ctrl.getActiveProfileId());
+    const res = await dialog.showSaveDialog(ctrl.win, {
+      defaultPath: 'verb-bookmarks.html',
+      filters: [{ name: 'HTML', extensions: ['html'] }],
+    });
+    if (res.canceled || !res.filePath) return { saved: false };
+    fs.writeFileSync(res.filePath, html, 'utf8');
+    return { saved: true, filePath: res.filePath };
+  });
+  ipcMain.handle('verb:bookmarks:export-json', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    const json = db.exportBookmarksJson(ctrl.getActiveProfileId());
+    const res = await dialog.showSaveDialog(ctrl.win, {
+      defaultPath: 'verb-bookmarks.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return { saved: false };
+    fs.writeFileSync(res.filePath, json, 'utf8');
+    return { saved: true, filePath: res.filePath };
+  });
+
+  // ---- Phase 2: Downloads ----
+  ipcMain.handle('verb:downloads:action', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { id, action } = DownloadActionSchema.parse(raw);
+    if (action === 'remove') {
+      db.removeDownloadRecord(ctrl.getActiveProfileId(), id);
+    }
+    const res = sessionManager.performDownloadAction(id, action, (url) => {
+      ctrl.createTab({ url, isPrivate: ctrl.isPrivateWindow, activate: true });
+    });
+    ctrl.broadcastState();
+    return action === 'remove' ? { ok: true } : res;
+  });
+  ipcMain.handle('verb:downloads:pick-dir', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    const picked = await dialog.showOpenDialog(ctrl.win, { properties: ['openDirectory'] });
+    if (picked.canceled || !picked.filePaths[0]) return { selected: false };
+    ctrl.updateSettings({ privacy: { downloadDirectory: picked.filePaths[0] } });
+    return { selected: true, directory: picked.filePaths[0] };
+  });
+
+  // ---- Phase 2: Profiles ----
+  ipcMain.handle('verb:profiles:create', (event, raw) => {
+    resolveTrustedController(event);
+    const input = ProfileCreateSchema.parse(raw);
+    const created = db.createProfile(input);
+    broadcastAllControllers();
+    return { profile: created };
+  });
+  ipcMain.handle('verb:profiles:update', (event, raw) => {
+    resolveTrustedController(event);
+    const input = ProfileUpdateSchema.parse(raw);
+    const updated = db.updateProfile(input);
+    broadcastAllControllers();
+    return { profile: updated };
+  });
+  ipcMain.handle('verb:profiles:switch', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { profileId } = ProfileIdSchema.parse(raw);
+    return ctrl.switchProfile(profileId);
+  });
+  ipcMain.handle('verb:profiles:open-window', (event, raw) => {
+    resolveTrustedController(event);
+    const { profileId } = ProfileIdSchema.parse(raw);
+    const win = createWindow(false, { profileId });
+    return { windowId: win.windowId };
+  });
+  ipcMain.handle('verb:profiles:delete', async (event, raw) => {
+    const caller = resolveTrustedController(event);
+    const { profileId } = ProfileIdSchema.parse(raw);
+    const profile = db.getProfile(profileId);
+    if (!profile) return { deleted: false, reason: 'Profile not found.' };
+
+    // Close/switch all views bound to this profile before deleting profile data!
+    const fallback = db.listProfiles().find((p) => p.id !== profileId);
+    if (!fallback) {
+      return { deleted: false, reason: 'Cannot delete the last remaining browser profile.' };
+    }
+
+    for (const ctrl of Array.from(controllers.values())) {
+      if (!ctrl.isPrivateWindow && ctrl.getActiveProfileId() === profileId) {
+        if (ctrl.windowId === caller.windowId) {
+          ctrl.switchProfile(fallback.id);
+        } else {
+          ctrl.win.close();
+        }
+      }
+    }
+
+    const ses = session.fromPartition(profile.partition);
+    await sessionManager.clearPartitionAllData(ses, profile.partition);
+    const res = db.deleteProfile(profileId);
+    broadcastAllControllers();
+    return res;
+  });
+  ipcMain.handle('verb:profiles:clear-data', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { profileId } = ProfileIdSchema.parse(raw);
+    const profile = db.getProfile(profileId);
+    if (!profile) return { ok: false };
+    const ses = session.fromPartition(profile.partition);
+    await sessionManager.clearPartitionAllData(ses, profile.partition);
+    db.clearProfileBrowsingData(profileId);
+    ctrl.broadcastState();
+    return { ok: true };
+  });
+
+  // ---- Phase 2: Workspaces ----
+  ipcMain.handle('verb:workspaces:create', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = WorkspaceCreateSchema.parse(raw);
+    const ws = db.createWorkspace(ctrl.getActiveProfileId(), input);
+    ctrl.broadcastState();
+    return { workspace: ws };
+  });
+  ipcMain.handle('verb:workspaces:update', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = WorkspaceUpdateSchema.parse(raw);
+    const ws = db.updateWorkspace(ctrl.getActiveProfileId(), input);
+    ctrl.broadcastState();
+    return { workspace: ws };
+  });
+  ipcMain.handle('verb:workspaces:switch', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { workspaceId } = WorkspaceIdSchema.parse(raw);
+    return ctrl.switchWorkspace(workspaceId);
+  });
+  ipcMain.handle('verb:workspaces:duplicate', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { workspaceId } = WorkspaceIdSchema.parse(raw);
+    const copy = db.duplicateWorkspace(ctrl.getActiveProfileId(), workspaceId);
+    ctrl.broadcastState();
+    return { workspace: copy };
+  });
+  ipcMain.handle('verb:workspaces:delete', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { workspaceId } = WorkspaceIdSchema.parse(raw);
+    const list = db.listWorkspaces(ctrl.getActiveProfileId());
+    if (list.length <= 1) {
+      return { deleted: false, reason: 'Cannot delete the last remaining workspace.' };
+    }
+    if (ctrl.getState().activeWorkspace.id === workspaceId) {
+      const alt = list.find((w) => w.id !== workspaceId);
+      if (alt) ctrl.switchWorkspace(alt.id);
+    }
+    const res = db.deleteWorkspace(ctrl.getActiveProfileId(), workspaceId);
+    ctrl.broadcastState();
+    return res;
+  });
+  ipcMain.handle('verb:workspaces:move-tab', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { tabId, targetWorkspaceId } = MoveTabWorkspaceSchema.parse(raw);
+    return { moved: ctrl.moveTabToWorkspace(tabId, targetWorkspaceId) };
+  });
+
+  // ---- Phase 2: Split View ----
+  ipcMain.handle('verb:split:open', (event, raw) => {
+    const input = SplitOpenSchema.parse(raw ?? {});
+    resolveTrustedController(event).openSplitView(input);
+    return { ok: true };
+  });
+  ipcMain.handle('verb:split:close', (event) => {
+    resolveTrustedController(event).closeSplitView();
+    return { ok: true };
+  });
+  ipcMain.handle('verb:split:swap', (event) => {
+    resolveTrustedController(event).swapSplitPanes();
+    return { ok: true };
+  });
+  ipcMain.handle('verb:split:ratio', (event, raw) => {
+    resolveTrustedController(event).setSplitRatio(SplitRatioSchema.parse(raw).ratio);
+    return { ok: true };
+  });
+  ipcMain.handle('verb:split:focus', (event, raw) => {
+    resolveTrustedController(event).focusSplitPane(SplitFocusSchema.parse(raw).pane);
+    return { ok: true };
+  });
+  ipcMain.handle('verb:split:assign', (event, raw) => {
+    const { pane, tabId } = SplitAssignTabSchema.parse(raw);
+    resolveTrustedController(event).assignTabToSplitPane(pane, tabId);
+    return { ok: true };
+  });
+
+  // ---- Phase 2: Reader Mode ----
+  ipcMain.handle('verb:reader:open', async (event) => {
+    return await resolveTrustedController(event).openReaderMode();
+  });
+  ipcMain.handle('verb:reader:close', (event) => {
+    resolveTrustedController(event).closeReaderMode();
+    return { ok: true };
+  });
+  ipcMain.handle('verb:reader:scroll', (event, raw) => {
+    const { url, scrollRatio } = ReaderScrollSchema.parse(raw);
+    resolveTrustedController(event).saveReaderScroll(url, scrollRatio);
+    return { ok: true };
+  });
+
+  // ---- Phase 2: Privacy Center ----
+  ipcMain.handle('verb:privacy:storage-summary', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    const profile = db.getProfile(ctrl.getActiveProfileId());
+    if (!profile || ctrl.isPrivateWindow) return { origins: [], permissions: [] };
+    const ses = session.fromPartition(profile.partition);
+    const origins = await sessionManager.getStorageOriginsSummary(ses);
+    const permissions = db.listSitePermissions(profile.id);
+    return { origins, permissions };
+  });
+  ipcMain.handle('verb:privacy:clear-origin', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { origin } = SiteOriginSchema.parse(raw);
+    const profile = db.getProfile(ctrl.getActiveProfileId());
+    if (!profile) return { ok: false };
+    const ses = session.fromPartition(profile.partition);
+    await sessionManager.clearSiteDataForOrigin(ses, origin);
+    return { ok: true };
+  });
+  ipcMain.handle('verb:privacy:revoke-permission', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { origin, permission } = RevokePermissionSchema.parse(raw);
+    const profile = db.getProfile(ctrl.getActiveProfileId());
+    if (!profile) return { ok: false };
+    sessionManager.invalidatePermissionCache(profile.partition, origin, permission);
+    const revoked = db.revokeSitePermission(profile.id, origin, permission);
+    ctrl.broadcastState();
+    return { ok: revoked };
   });
 }
 
 app.whenReady().then(() => {
-  settingsStore = new SettingsStore(app.getPath('userData'));
+  const dbPath = path.join(app.getPath('userData'), 'verb-browser.sqlite');
+  db = new VerbDatabase(dbPath);
+  db.init();
+  settingsStore = new SettingsStore(db, app.getPath('downloads'));
+
   registerApplicationMenu();
   registerIpcHandlers();
 
-  createWindow(false, process.env.VERB_INITIAL_URL);
+  createWindow(false, { initialUrl: process.env.VERB_INITIAL_URL });
 
   app.on('activate', () => {
     if (controllers.size === 0) {
       createWindow(false);
     }
   });
+});
+
+app.on('before-quit', () => {
+  for (const ctrl of controllers.values()) {
+    if (!ctrl.isPrivateWindow) {
+      db.markSessionShutdownClean(ctrl.getActiveProfileId(), true);
+    }
+  }
+});
+
+app.on('will-quit', () => {
+  for (const ctrl of controllers.values()) {
+    ctrl.dispose();
+  }
+  db?.close();
 });
 
 app.on('window-all-closed', () => {

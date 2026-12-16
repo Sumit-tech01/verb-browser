@@ -15,4 +15,6 @@ apps/phase0-prototype/.verb-proto-userdata/
 tests/**/.compat-*
 tests/**/.smoke-*
 tests/**/.bench-*
+tests/**/.p2-*
+tests/**/.phase2-*
 docs/reports/screenshots/

@@ -5,7 +5,20 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@verb/shared-types', '@verb/security', '@verb/intent-engine', '@verb/tab-manager', '@verb/session-manager', '@verb/browser-core'] })],
+    plugins: [
+      externalizeDepsPlugin({
+        exclude: [
+          '@verb/shared-types',
+          '@verb/security',
+          '@verb/intent-engine',
+          '@verb/tab-manager',
+          '@verb/session-manager',
+          '@verb/browser-core',
+          '@verb/database',
+          '@verb/reader-engine',
+        ],
+      }),
+    ],
     build: {
       rollupOptions: {
         input: resolve(__dirname, 'src/main/index.ts'),

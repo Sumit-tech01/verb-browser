@@ -59,4 +59,26 @@
 | Desktop E2E Smoke (`desktop-smoke.mjs`) | **PASS (6/6)** | Startup with Ollama disabled, `WebContentsView` isolation (`verbBrowser=undefined`), vertical tabs + light mode, `ERR_UNSAFE_PORT (-312)` error screen, unsupported AI notice, Private Window cookie isolation. |
 | Auth & Website Probe (`compat-probe.mjs`) | **PASS (Render) / Pending (Live Auth)** | Rendered Google Accounts, Gmail, GitHub, LinkedIn, Microsoft, YouTube (`ERR_ABORTED -3` handled), local cookie auth, HTML5 codecs, WebRTC, PDF (`application/pdf`), `will-download`. Live third-party credential logins pending user participation. |
 | Benchmarks (`benchmark-phase1.mjs`) | **MEASURED** | Cold `1,067 ms`, Warm `1,087 ms`, Idle `298.6 MB` (`0.1%` CPU), 10 tabs `909.5 MB` → `400.6 MB` after closing 9 tabs, Tab switch `9.0 ms`, Shutdown `202 ms`. |
+| **Unpacked Build (`pack:dir`)** | **PASS** | Produced unsigned `apps/desktop/dist-installers/mac/Verb.app` (`darwin-x64`). |
+
+---
+
+## 4. Phase 2 Advanced Browser Verification Log
+
+**Run Date:** 2026-12-16  
+**Environment:** macOS `26.7.3` (`darwin-x64`), Intel Core i7-9750H, 16 GB RAM, Electron `45.7.0` / Chromium `156.0.8078.129` / Node `24.23.0` (`node:sqlite`).
+
+| Suite / Check | Outcome | Observed Evidence |
+| :--- | :--- | :--- |
+| Lint (`pnpm lint`) | **PASS (11/11)** | `apps/phase0-prototype` + all workspace packages (`tsc --noEmit`). |
+| TypeScript (`pnpm typecheck`) | **PASS (11/11)** | Strict TypeScript checks clean across all workspace packages and desktop main/preload/renderer. |
+| Vitest Unit & Security Suites (`pnpm test`) | **PASS (32/32)** | `shared-types` (3), `security` (7), `database` (3, including 5,000-row search + migration rollback + SQLi + malicious bookmark HTML), `reader-engine` (2), `intent-engine` (6), `tab-manager` (3), `session-manager` (3), `browser-core` (4), `desktop` (1). |
+| Phase 0 Regression (`pnpm prototype:verify`) | **PASS (7/7)** | All 7 Phase 0 feasibility checks pass (`qwen3.5:2b` `35,735 ms`). |
+| Phase 1 Regression (`desktop-smoke.mjs`) | **PASS (6/6)** | Startup without Ollama, `WebContentsView` isolation, vertical tabs + light mode, error screen, unsupported AI notice, Private window cookie isolation. |
+| Phase 2 E2E (`phase2-e2e.mjs`) | **PASS (7/7)** | Regular history vs private exclusion, bookmark CRUD & malicious HTML preview reject, dual-`WebContentsView` Split View + right-pane click hit-test (`CLICKED`), sanitized Sepia Reader Mode (`xssDidRun: false`), cross-profile cookie isolation & Space switching, downloads remove-without-deleting-disk-file & Privacy Center, `SIGKILL` crash recovery + workspace restoration. |
+| Phase 2 Benchmarks (`benchmark-phase2.mjs`) | **MEASURED** | Cold `1,201 ms`, Warm `1,187 ms`, Session restore `1,338 ms`, Idle `344.1 MB`, 10 tabs `961.1 MB`, Split View `965.0 MB` (+3.9 MB), Closed 9 tabs `453.3 MB`, Workspace switch `24.8 ms`, Profile switch `30.2 ms`, Shutdown `294 ms`. |
 | Unpacked Build (`pack:dir`) | **PASS** | Produced unsigned `apps/desktop/dist-installers/mac/Verb.app` (`darwin-x64`). |
+
+**Explicitly Remaining Gaps:**
+- Live Google/Gmail/GitHub/LinkedIn/Microsoft credentialed sign-ins remain **Pending** founder manual test participation.
+- Windows (`x64`/`ARM64`), Apple Silicon (`arm64`), and Linux (`AppImage`/`.deb`) builds/runtime tests remain **Untested** on this macOS Intel host.

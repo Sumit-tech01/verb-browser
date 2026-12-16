@@ -5,6 +5,9 @@ import {
   isTrustedChromeSender,
   classifyWebsitePermission,
   evaluateSecureStorageBackend,
+  sanitizeHistoryUrl,
+  sanitizeUntrustedFilename,
+  isBasicTrackerDomain,
 } from './index.js';
 
 describe('@verb/security', () => {
@@ -70,5 +73,27 @@ describe('@verb/security', () => {
     expect(classifyWebsitePermission('geolocation')).toBe('prompt');
     expect(classifyWebsitePermission('usb')).toBe('deny');
     expect(classifyWebsitePermission('openExternal')).toBe('deny');
+  });
+
+  it('strips sensitive tokens and enforces domain exclusions in history URLs', () => {
+    const clean = sanitizeHistoryUrl(
+      'https://app.example.com/callback?code=secret123&page=2#access_token=abc',
+      []
+    );
+    expect(clean.eligible).toBe(true);
+    expect(clean.sanitizedUrl).toBe('https://app.example.com/callback?code=%5BREDACTED%5D&page=2');
+
+    const excluded = sanitizeHistoryUrl('https://mail.bank.com/inbox', ['bank.com']);
+    expect(excluded.eligible).toBe(false);
+  });
+
+  it('sanitizes untrusted filenames against path traversal and detects basic tracker hosts', () => {
+    const cleaned = sanitizeUntrustedFilename('../../../../etc/passwd');
+    expect(cleaned).not.toContain('..');
+    expect(cleaned).not.toContain('/');
+    expect(cleaned).toBe('etc_passwd');
+    expect(sanitizeUntrustedFilename('..')).toBe('download.bin');
+    expect(isBasicTrackerDomain('https://www.google-analytics.com/collect')).toBe(true);
+    expect(isBasicTrackerDomain('https://github.com/')).toBe(false);
   });
 });

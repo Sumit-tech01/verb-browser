@@ -11,14 +11,19 @@ const QUICK_COMMANDS = [
   { label: 'New Tab', input: 'open a new tab' },
   { label: 'Close Current Tab', input: 'close this tab' },
   { label: 'Close All Other Tabs', input: 'close all other tabs' },
+  { label: 'Show History', input: 'show my history' },
+  { label: 'Open Bookmarks', input: 'open bookmarks' },
+  { label: 'Bookmark This Page', input: 'bookmark this page' },
+  { label: 'Show Downloads', input: 'show my downloads' },
+  { label: 'Open Reader Mode', input: 'open reader mode' },
+  { label: 'Split This Window', input: 'split this window' },
+  { label: 'Open Privacy Center', input: 'open privacy settings' },
+  { label: 'Restore Last Session', input: 'restore my last session' },
   { label: 'Switch to Vertical Tabs', input: 'use vertical tabs' },
   { label: 'Switch to Horizontal Tabs', input: 'use horizontal tabs' },
   { label: 'Enable Dark Mode', input: 'enable dark mode' },
   { label: 'Enable Light Mode', input: 'enable light mode' },
   { label: 'Open Private Window', input: 'open a private window' },
-  { label: 'Zoom In', input: 'zoom in' },
-  { label: 'Zoom Out', input: 'zoom out' },
-  { label: 'Reset Zoom', input: 'reset zoom' },
 ];
 
 export function CommandPalette({ tabs, onClose }: CommandPaletteProps) {

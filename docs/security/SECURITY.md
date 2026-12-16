@@ -1,6 +1,6 @@
 # Security & Privacy Architecture — Verb.
 
-**Version:** 0.1 (Phase 0 Baseline)  
+**Version:** 0.2 (Phase 2 Implemented)  
 **Date:** 2026-12-16  
 **Status:** Release-Blocking Engineering Baseline  
 
@@ -57,3 +57,11 @@ Every `BrowserWindow` and `WebContentsView` MUST enforce:
 - All IPC handlers validate sender identity (`isTrustedChromeSender` checking `webContents.id`, `mainFrame`, and trusted origin) and parse inputs with strict Zod schemas from `@verb/shared-types`.
 - Autonomous agent execution (`webContents.debugger` / CDP automation) is **disabled** in `apps/desktop` during Phase 1 until Phase 5–6 permission and receipt verification systems are complete.
 - `SessionManager` enforces per-partition permissions, auto-denies `usb`/`hid`/`serial`/`midi`/`openExternal`, prompts explicitly for `media`/`geolocation`/`notifications`, and clears ephemeral private session storage/cache on window disposal.
+
+---
+
+## 6. Phase 2 Implemented Controls (`@verb/database`, `@verb/reader-engine`, Privacy Center)
+- **Prepared-Statement SQLite Persistence:** `@verb/database` uses parameterized `node:sqlite` queries with Zod validation on every IPC payload, separating profiles via both `profile_id` database partitioning and distinct `persist:verb-profile-*` Chromium sessions.
+- **URL Redaction & Untrusted Import Validation:** `sanitizeHistoryUrl` strips fragments and OAuth/secret parameters; `parseBookmarksHtmlPreview` rejects unsafe schemes (`javascript:`, `file:`, `data:`) before import; `sanitizeUntrustedFilename` prevents download path traversal.
+- **Sanitized Reader Pipeline:** `@verb/reader-engine` sanitizes extracted `@mozilla/readability` HTML via a strict `sanitize-html` allowlist (`http`/`https` schemes only; `<script>`, `<iframe>`, and inline event attributes stripped).
+- **Explicit Crash Recovery & Privacy Guarantees:** Unclean shutdowns (`shutdown_clean = 0`) trigger an explicit New Tab recovery banner instead of blind form replay; Private browsing writes zero rows to `history_entries`, `download_records`, `site_permissions`, or `browser_sessions`. See [Phase 2 Security Review](./PHASE2_SECURITY_REVIEW.md).

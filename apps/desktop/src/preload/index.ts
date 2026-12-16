@@ -1,11 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  ActivePanelId,
+  BookmarkImportPreview,
+  BookmarkItem,
+  BookmarkFolder,
   BrowserWindowState,
+  HomepageShortcut,
+  HistoryEntry,
+  ProfileRecord,
+  ReaderArticle,
+  ReaderSettings,
   SearchEngineId,
+  SitePermissionRecord,
   TabGroupColor,
   TabLayoutMode,
   ThemeMode,
-  HomepageShortcut,
+  PrivacySettings,
+  WorkspaceRecord,
 } from '@verb/shared-types';
 
 export interface VerbBrowserAPI {
@@ -26,7 +37,10 @@ export interface VerbBrowserAPI {
   createGroup: (title: string, color: TabGroupColor, tabId?: string) => Promise<{ ok: boolean }>;
   assignGroup: (tabId: string, groupId: string | null) => Promise<{ ok: boolean }>;
   toggleGroupCollapse: (groupId: string) => Promise<{ ok: boolean }>;
-  submitIntent: (input: string, tabId?: string) => Promise<{ kind: string; message?: string }>;
+  submitIntent: (
+    input: string,
+    tabId?: string
+  ) => Promise<{ kind: string; message?: string; openPanel?: ActivePanelId }>;
   goBack: () => Promise<{ ok: boolean }>;
   goForward: () => Promise<{ ok: boolean }>;
   reload: () => Promise<{ ok: boolean }>;
@@ -40,7 +54,10 @@ export interface VerbBrowserAPI {
     tabLayout?: TabLayoutMode;
     searchEngine?: SearchEngineId;
     reducedMotion?: boolean;
+    showBookmarksBar?: boolean;
     shortcuts?: HomepageShortcut[];
+    reader?: Partial<ReaderSettings>;
+    privacy?: Partial<PrivacySettings>;
   }) => Promise<{ ok: boolean }>;
   setLayoutInsets: (insets: {
     topOffset: number;
@@ -50,8 +67,118 @@ export interface VerbBrowserAPI {
   }) => Promise<{ ok: boolean }>;
   openPrivateWindow: () => Promise<{ windowId: number }>;
   toggleFullscreen: () => Promise<{ ok: boolean }>;
+
+  // Phase 2: Session Recovery
+  restoreSession: () => Promise<{ restored: boolean }>;
+  dismissRecovery: () => Promise<{ ok: boolean }>;
+
+  // Phase 2: History
+  queryHistory: (filter?: {
+    search?: string;
+    domain?: string;
+    startTime?: number;
+    endTime?: number;
+    limit?: number;
+  }) => Promise<HistoryEntry[]>;
+  deleteHistoryIds: (ids: string[]) => Promise<{ deleted: number }>;
+  deleteHistoryRange: (startTime: number, endTime: number) => Promise<{ deleted: number }>;
+  clearHistory: () => Promise<{ deleted: number }>;
+  exportHistory: () => Promise<{ saved: boolean; filePath?: string }>;
+
+  // Phase 2: Bookmarks
+  createBookmark: (input: {
+    title: string;
+    url: string;
+    folderId?: string | null;
+    faviconUrl?: string | null;
+  }) => Promise<{ bookmark: BookmarkItem; isDuplicate: boolean }>;
+  updateBookmark: (input: {
+    id: string;
+    title?: string;
+    url?: string;
+    folderId?: string | null;
+    position?: number;
+  }) => Promise<{ updated: BookmarkItem | null }>;
+  deleteBookmark: (id: string) => Promise<{ deleted: boolean }>;
+  createBookmarkFolder: (
+    title: string,
+    parentId?: string | null
+  ) => Promise<{ folder: BookmarkFolder }>;
+  deleteBookmarkFolder: (id: string) => Promise<{ deleted: boolean }>;
+  previewBookmarkImport: (html: string) => Promise<BookmarkImportPreview>;
+  importBookmarksHtml: (
+    html: string,
+    skipDuplicates?: boolean
+  ) => Promise<{ importedCount: number; skippedDuplicates: number; rejectedUnsafeCount: number }>;
+  exportBookmarksHtml: () => Promise<{ saved: boolean; filePath?: string }>;
+  exportBookmarksJson: () => Promise<{ saved: boolean; filePath?: string }>;
+
+  // Phase 2: Downloads
+  downloadAction: (
+    id: string,
+    action: 'pause' | 'resume' | 'cancel' | 'retry' | 'open' | 'reveal' | 'remove'
+  ) => Promise<{ ok: boolean; reason?: string }>;
+  pickDownloadDirectory: () => Promise<{ selected: boolean; directory?: string }>;
+
+  // Phase 2: Profiles
+  createProfile: (input: {
+    name: string;
+    color: string;
+    icon: string;
+  }) => Promise<{ profile: ProfileRecord }>;
+  updateProfile: (input: {
+    id: string;
+    name?: string;
+    color?: string;
+    icon?: string;
+  }) => Promise<{ profile: ProfileRecord | null }>;
+  switchProfile: (profileId: string) => Promise<{ ok: boolean; reason?: string }>;
+  openProfileWindow: (profileId: string) => Promise<{ windowId: number }>;
+  deleteProfile: (profileId: string) => Promise<{ deleted: boolean; reason?: string }>;
+  clearProfileData: (profileId: string) => Promise<{ ok: boolean }>;
+
+  // Phase 2: Workspaces
+  createWorkspace: (input: {
+    name: string;
+    color: string;
+    icon: string;
+  }) => Promise<{ workspace: WorkspaceRecord }>;
+  updateWorkspace: (input: {
+    id: string;
+    name?: string;
+    color?: string;
+    icon?: string;
+  }) => Promise<{ workspace: WorkspaceRecord | null }>;
+  switchWorkspace: (workspaceId: string) => Promise<{ ok: boolean; reason?: string }>;
+  duplicateWorkspace: (workspaceId: string) => Promise<{ workspace: WorkspaceRecord | null }>;
+  deleteWorkspace: (workspaceId: string) => Promise<{ deleted: boolean; reason?: string }>;
+  moveTabToWorkspace: (tabId: string, targetWorkspaceId: string) => Promise<{ moved: boolean }>;
+
+  // Phase 2: Split View
+  openSplitView: (options?: { rightTabId?: string; rightUrl?: string }) => Promise<{ ok: boolean }>;
+  closeSplitView: () => Promise<{ ok: boolean }>;
+  swapSplitPanes: () => Promise<{ ok: boolean }>;
+  setSplitRatio: (ratio: number) => Promise<{ ok: boolean }>;
+  focusSplitPane: (pane: 'left' | 'right') => Promise<{ ok: boolean }>;
+  assignSplitTab: (pane: 'left' | 'right', tabId: string) => Promise<{ ok: boolean }>;
+
+  // Phase 2: Reader Mode
+  openReaderMode: () => Promise<ReaderArticle>;
+  closeReaderMode: () => Promise<{ ok: boolean }>;
+  saveReaderScroll: (url: string, scrollRatio: number) => Promise<{ ok: boolean }>;
+
+  // Phase 2: Privacy Center
+  getPrivacyStorageSummary: () => Promise<{
+    origins: Array<{ origin: string; cookieCount: number }>;
+    permissions: SitePermissionRecord[];
+  }>;
+  clearOriginStorage: (origin: string) => Promise<{ ok: boolean }>;
+  revokeSitePermission: (origin: string, permission: string) => Promise<{ ok: boolean }>;
+
+  // Events
   onStateChanged: (cb: (state: BrowserWindowState) => void) => () => void;
   onUiFocus: (cb: (target: 'intent' | 'find' | 'palette') => void) => () => void;
+  onOpenPanel: (cb: (panel: ActivePanelId) => void) => () => void;
 }
 
 const api: VerbBrowserAPI = {
@@ -81,6 +208,67 @@ const api: VerbBrowserAPI = {
   setLayoutInsets: (insets) => ipcRenderer.invoke('verb:ui:insets', insets),
   openPrivateWindow: () => ipcRenderer.invoke('verb:window:private'),
   toggleFullscreen: () => ipcRenderer.invoke('verb:window:fullscreen'),
+
+  restoreSession: () => ipcRenderer.invoke('verb:session:restore'),
+  dismissRecovery: () => ipcRenderer.invoke('verb:session:dismiss-recovery'),
+
+  queryHistory: (filter) => ipcRenderer.invoke('verb:history:query', filter ?? {}),
+  deleteHistoryIds: (ids) => ipcRenderer.invoke('verb:history:delete-ids', { ids }),
+  deleteHistoryRange: (startTime, endTime) =>
+    ipcRenderer.invoke('verb:history:delete-range', { startTime, endTime }),
+  clearHistory: () => ipcRenderer.invoke('verb:history:clear'),
+  exportHistory: () => ipcRenderer.invoke('verb:history:export'),
+
+  createBookmark: (input) => ipcRenderer.invoke('verb:bookmarks:create', input),
+  updateBookmark: (input) => ipcRenderer.invoke('verb:bookmarks:update', input),
+  deleteBookmark: (id) => ipcRenderer.invoke('verb:bookmarks:delete', { id }),
+  createBookmarkFolder: (title, parentId) =>
+    ipcRenderer.invoke('verb:bookmarks:create-folder', { title, parentId }),
+  deleteBookmarkFolder: (id) => ipcRenderer.invoke('verb:bookmarks:delete-folder', { id }),
+  previewBookmarkImport: (html) => ipcRenderer.invoke('verb:bookmarks:preview-import', { html }),
+  importBookmarksHtml: (html, skipDuplicates) =>
+    ipcRenderer.invoke('verb:bookmarks:import-html', { html, skipDuplicates }),
+  exportBookmarksHtml: () => ipcRenderer.invoke('verb:bookmarks:export-html'),
+  exportBookmarksJson: () => ipcRenderer.invoke('verb:bookmarks:export-json'),
+
+  downloadAction: (id, action) => ipcRenderer.invoke('verb:downloads:action', { id, action }),
+  pickDownloadDirectory: () => ipcRenderer.invoke('verb:downloads:pick-dir'),
+
+  createProfile: (input) => ipcRenderer.invoke('verb:profiles:create', input),
+  updateProfile: (input) => ipcRenderer.invoke('verb:profiles:update', input),
+  switchProfile: (profileId) => ipcRenderer.invoke('verb:profiles:switch', { profileId }),
+  openProfileWindow: (profileId) => ipcRenderer.invoke('verb:profiles:open-window', { profileId }),
+  deleteProfile: (profileId) => ipcRenderer.invoke('verb:profiles:delete', { profileId }),
+  clearProfileData: (profileId) => ipcRenderer.invoke('verb:profiles:clear-data', { profileId }),
+
+  createWorkspace: (input) => ipcRenderer.invoke('verb:workspaces:create', input),
+  updateWorkspace: (input) => ipcRenderer.invoke('verb:workspaces:update', input),
+  switchWorkspace: (workspaceId) =>
+    ipcRenderer.invoke('verb:workspaces:switch', { workspaceId }),
+  duplicateWorkspace: (workspaceId) =>
+    ipcRenderer.invoke('verb:workspaces:duplicate', { workspaceId }),
+  deleteWorkspace: (workspaceId) =>
+    ipcRenderer.invoke('verb:workspaces:delete', { workspaceId }),
+  moveTabToWorkspace: (tabId, targetWorkspaceId) =>
+    ipcRenderer.invoke('verb:workspaces:move-tab', { tabId, targetWorkspaceId }),
+
+  openSplitView: (options) => ipcRenderer.invoke('verb:split:open', options ?? {}),
+  closeSplitView: () => ipcRenderer.invoke('verb:split:close'),
+  swapSplitPanes: () => ipcRenderer.invoke('verb:split:swap'),
+  setSplitRatio: (ratio) => ipcRenderer.invoke('verb:split:ratio', { ratio }),
+  focusSplitPane: (pane) => ipcRenderer.invoke('verb:split:focus', { pane }),
+  assignSplitTab: (pane, tabId) => ipcRenderer.invoke('verb:split:assign', { pane, tabId }),
+
+  openReaderMode: () => ipcRenderer.invoke('verb:reader:open'),
+  closeReaderMode: () => ipcRenderer.invoke('verb:reader:close'),
+  saveReaderScroll: (url, scrollRatio) =>
+    ipcRenderer.invoke('verb:reader:scroll', { url, scrollRatio }),
+
+  getPrivacyStorageSummary: () => ipcRenderer.invoke('verb:privacy:storage-summary'),
+  clearOriginStorage: (origin) => ipcRenderer.invoke('verb:privacy:clear-origin', { origin }),
+  revokeSitePermission: (origin, permission) =>
+    ipcRenderer.invoke('verb:privacy:revoke-permission', { origin, permission }),
+
   onStateChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, state: BrowserWindowState) => cb(state);
     ipcRenderer.on('verb:state', listener);
@@ -91,6 +279,11 @@ const api: VerbBrowserAPI = {
       cb(target);
     ipcRenderer.on('verb:ui-focus', listener);
     return () => ipcRenderer.removeListener('verb:ui-focus', listener);
+  },
+  onOpenPanel: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, panel: ActivePanelId) => cb(panel);
+    ipcRenderer.on('verb:ui-panel', listener);
+    return () => ipcRenderer.removeListener('verb:ui-panel', listener);
   },
 };
 

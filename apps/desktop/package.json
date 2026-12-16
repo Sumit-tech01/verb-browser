@@ -15,8 +15,10 @@
   },
   "dependencies": {
     "@verb/browser-core": "workspace:*",
+    "@verb/database": "workspace:*",
     "@verb/design-system": "workspace:*",
     "@verb/intent-engine": "workspace:*",
+    "@verb/reader-engine": "workspace:*",
     "@verb/security": "workspace:*",
     "@verb/session-manager": "workspace:*",
     "@verb/shared-types": "workspace:*",

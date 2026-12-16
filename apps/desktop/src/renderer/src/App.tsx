@@ -8,7 +8,9 @@ import { WebsiteErrorView } from './components/WebsiteErrorView.js';
 import { FindBar } from './components/FindBar.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { PermissionBanner } from './components/PermissionBanner.js';
-import { SettingsModal } from './components/SettingsModal.js';
+import { SplitViewBar } from './components/SplitViewBar.js';
+import { ReaderView } from './components/ReaderView.js';
+import { ManagementModal } from './components/ManagementModal.js';
 
 const IS_MAC = navigator.userAgent.includes('Macintosh');
 
@@ -16,11 +18,11 @@ export function App() {
   const {
     browserState,
     commandPaletteOpen,
-    settingsOpen,
+    activePanel,
     intentFeedback,
     setBrowserState,
     setCommandPaletteOpen,
-    setSettingsOpen,
+    setActivePanel,
     setIntentFeedback,
   } = useBrowserStore();
 
@@ -28,9 +30,10 @@ export function App() {
     void window.verbBrowser.getState().then(setBrowserState);
     const unsubState = window.verbBrowser.onStateChanged(setBrowserState);
     const unsubFocus = window.verbBrowser.onUiFocus((target) => {
-      if (target === 'palette') {
-        setCommandPaletteOpen(true);
-      }
+      if (target === 'palette') setCommandPaletteOpen(true);
+    });
+    const unsubPanel = window.verbBrowser.onOpenPanel((panel) => {
+      setActivePanel(panel);
     });
     const onFeedback = (ev: Event) => {
       const detail = (ev as CustomEvent<{ kind: string; message: string }>).detail;
@@ -41,11 +44,11 @@ export function App() {
     return () => {
       unsubState();
       unsubFocus();
+      unsubPanel();
       window.removeEventListener('verb:intent-feedback', onFeedback);
     };
-  }, [setBrowserState, setCommandPaletteOpen, setIntentFeedback]);
+  }, [setBrowserState, setCommandPaletteOpen, setActivePanel, setIntentFeedback]);
 
-  // Apply theme and reduced-motion attributes to root document element.
   useEffect(() => {
     if (!browserState) return;
     document.documentElement.setAttribute('data-theme', browserState.settings.theme);
@@ -55,6 +58,10 @@ export function App() {
     );
   }, [browserState]);
 
+  const showBookmarksBar = Boolean(
+    browserState?.settings.showBookmarksBar && browserState.bookmarks.length > 0
+  );
+
   // Keep Chromium WebContentsView inset bounds aligned with React chrome layout.
   useEffect(() => {
     if (!browserState) return;
@@ -62,23 +69,33 @@ export function App() {
     const showFind = browserState.findState.isOpen;
     const showPerm = Boolean(browserState.pendingPermission);
     const showFeedback = Boolean(intentFeedback);
+    const showRecovery = browserState.crashRecoveryAvailable;
+    const showSplitBar = browserState.splitView.enabled;
 
     const topOffset =
       (isVertical ? 46 : 38 + 46) +
-      (showFind ? 40 : 0) +
+      (showBookmarksBar ? 28 : 0) +
+      (showRecovery ? 38 : 0) +
+      (showFeedback ? 34 : 0) +
       (showPerm ? 42 : 0) +
-      (showFeedback ? 34 : 0);
+      (showFind ? 40 : 0) +
+      (showSplitBar ? 30 : 0);
     const leftOffset = isVertical ? 232 : 0;
 
     void window.verbBrowser.setLayoutInsets({
       topOffset,
       leftOffset,
       rightOffset: 0,
-      modalOpen: commandPaletteOpen || settingsOpen,
+      modalOpen: commandPaletteOpen || activePanel !== null,
     });
-  }, [browserState, commandPaletteOpen, settingsOpen, intentFeedback]);
+  }, [
+    browserState,
+    showBookmarksBar,
+    commandPaletteOpen,
+    activePanel,
+    intentFeedback,
+  ]);
 
-  // Handle Ctrl+Tab and Cmd/Ctrl+1..9 when focus resides in the React chrome UI.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = IS_MAC ? e.metaKey : e.ctrlKey;
@@ -114,8 +131,10 @@ export function App() {
   const activeTab =
     browserState.tabs.find((t) => t.id === browserState.activeTabId) ?? null;
   const isVertical = browserState.settings.tabLayout === 'vertical';
-  const showNewTabHome = !activeTab || activeTab.url === VERB_NEWTAB_URL;
-  const showErrorView = Boolean(activeTab?.lastError);
+  const showReader = Boolean(browserState.readerArticle);
+  const showSplit = browserState.splitView.enabled && !showReader;
+  const showNewTabHome = !showReader && !showSplit && (!activeTab || activeTab.url === VERB_NEWTAB_URL);
+  const showErrorView = !showReader && !showSplit && Boolean(activeTab?.lastError);
 
   return (
     <div className="w-full h-full flex overflow-hidden">
@@ -128,6 +147,10 @@ export function App() {
           isPrivateWindow={browserState.isPrivateWindow}
           canReopenClosed={browserState.canReopenClosedTab}
           isMac={IS_MAC}
+          activeProfile={browserState.activeProfile}
+          activeWorkspace={browserState.activeWorkspace}
+          workspaces={browserState.workspaces}
+          onOpenPanel={setActivePanel}
         />
       )}
 
@@ -141,25 +164,78 @@ export function App() {
             isPrivateWindow={browserState.isPrivateWindow}
             canReopenClosed={browserState.canReopenClosedTab}
             isMac={IS_MAC}
+            activeProfile={browserState.activeProfile}
+            activeWorkspace={browserState.activeWorkspace}
+            workspaces={browserState.workspaces}
+            onOpenPanel={setActivePanel}
           />
         )}
 
         <Toolbar
           activeTab={activeTab}
           settings={browserState.settings}
+          bookmarks={browserState.bookmarks}
+          splitView={browserState.splitView}
+          readerActive={Boolean(browserState.readerArticle?.available)}
+          activeProfile={browserState.activeProfile}
+          isPrivateWindow={browserState.isPrivateWindow}
           feedback={intentFeedback}
           onClearFeedback={() => setIntentFeedback(null)}
           onOpenPalette={() => setCommandPaletteOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenPanel={setActivePanel}
         />
+
+        {showBookmarksBar && (
+          <div
+            className="h-[28px] shrink-0 flex items-center gap-1.5 px-3 border-b overflow-x-auto tab-scroll text-[11px]"
+            style={{ backgroundColor: 'var(--verb-bg)', borderColor: 'var(--verb-border)' }}
+          >
+            {browserState.bookmarks.slice(0, 16).map((bm) => (
+              <button
+                key={bm.id}
+                type="button"
+                onClick={() => void window.verbBrowser.submitIntent(bm.url)}
+                className="px-2 py-0.5 rounded hover:bg-[var(--verb-surface-elevated)] truncate max-w-[150px] text-[var(--verb-text-muted)] hover:text-[var(--verb-text)] shrink-0"
+                title={bm.url}
+              >
+                {bm.title}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {browserState.crashRecoveryAvailable && (
+          <div
+            className="h-[38px] shrink-0 flex items-center justify-between px-4 border-b text-xs"
+            style={{ backgroundColor: 'var(--verb-surface)', borderColor: 'var(--verb-border)' }}
+          >
+            <span className="text-amber-400">
+              Verb closed unexpectedly. Restore your previous session?
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void window.verbBrowser.restoreSession()}
+                className="h-6 px-2.5 rounded bg-[#A3E635] text-[#111111] font-semibold"
+              >
+                Restore Session
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.verbBrowser.dismissRecovery()}
+                className="h-6 px-2.5 rounded border"
+                style={{ borderColor: 'var(--verb-border)' }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {intentFeedback && (
           <div
-            className="h-[34px] flex items-center justify-between px-4 border-b text-xs text-amber-400"
-            style={{
-              backgroundColor: 'var(--verb-surface)',
-              borderColor: 'var(--verb-border)',
-            }}
+            className="h-[34px] shrink-0 flex items-center justify-between px-4 border-b text-xs text-amber-400"
+            style={{ backgroundColor: 'var(--verb-surface)', borderColor: 'var(--verb-border)' }}
           >
             <span>{intentFeedback.message}</span>
             <button
@@ -183,7 +259,18 @@ export function App() {
           />
         )}
 
-        {showErrorView && activeTab?.lastError ? (
+        {showReader && browserState.readerArticle ? (
+          <ReaderView
+            article={browserState.readerArticle}
+            settings={browserState.settings.reader}
+          />
+        ) : showSplit ? (
+          <SplitViewBar
+            splitView={browserState.splitView}
+            tabs={browserState.tabs}
+            leftOffset={isVertical ? 232 : 0}
+          />
+        ) : showErrorView && activeTab?.lastError ? (
           <WebsiteErrorView
             error={activeTab.lastError}
             canGoBack={activeTab.canGoBack}
@@ -191,10 +278,12 @@ export function App() {
         ) : showNewTabHome ? (
           <NewTabHome
             settings={browserState.settings}
+            activeProfile={browserState.activeProfile}
+            activeWorkspace={browserState.activeWorkspace}
             isPrivateWindow={browserState.isPrivateWindow}
             ollamaAvailable={browserState.ollamaStatus.available}
             isMac={IS_MAC}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenPanel={setActivePanel}
           />
         ) : (
           <div className="flex-1" aria-label="Webpage viewport container" />
@@ -208,10 +297,12 @@ export function App() {
         />
       )}
 
-      {settingsOpen && (
-        <SettingsModal
+      {activePanel && (
+        <ManagementModal
+          activePanel={activePanel}
           state={browserState}
-          onClose={() => setSettingsOpen(false)}
+          onSelectPanel={setActivePanel}
+          onClose={() => setActivePanel(null)}
         />
       )}
     </div>

@@ -9,16 +9,17 @@ import {
 
 export interface TabResourceHandle {
   dispose: () => void;
+  suspend?: () => void;
 }
 
 export interface InternalTabRecord {
   snapshot: TabSnapshot;
+  lastActiveAt: number;
   handle?: TabResourceHandle;
 }
 
 /**
- * Deterministic tab, group, pin, reorder, search, and closed-tab history state manager.
- * Keeps resource disposal coupled to tab closure so background tabs never leak views.
+ * Deterministic tab, group, pin, reorder, search, suspension, and closed-tab history manager.
  */
 export class TabManager {
   private tabs: InternalTabRecord[] = [];
@@ -31,9 +32,12 @@ export class TabManager {
   createTab(options: {
     url?: string;
     title?: string;
+    faviconUrl?: string | null;
     isPrivate?: boolean;
     pinned?: boolean;
     groupId?: string | null;
+    zoomFactor?: number;
+    suspended?: boolean;
     activate?: boolean;
     handle?: TabResourceHandle;
   } = {}): TabSnapshot {
@@ -45,22 +49,27 @@ export class TabManager {
       id,
       title: options.title || 'New Tab',
       url: options.url || VERB_NEWTAB_URL,
-      faviconUrl: null,
+      faviconUrl: options.faviconUrl ?? null,
       isPrivate: Boolean(options.isPrivate),
       isPinned,
       isLoading: false,
       isAudioPlaying: false,
       isMuted: false,
-      isSuspended: false,
+      isSuspended: Boolean(options.suspended),
+      isAgentLocked: false,
       groupId,
-      zoomFactor: 1,
+      zoomFactor: options.zoomFactor ?? 1,
       canGoBack: false,
       canGoForward: false,
       navigationEpoch: 0,
       lastError: null,
     };
 
-    const record: InternalTabRecord = { snapshot, handle: options.handle };
+    const record: InternalTabRecord = {
+      snapshot,
+      lastActiveAt: Date.now(),
+      handle: options.handle,
+    };
     if (isPinned) {
       const insertIndex = this.tabs.filter((t) => t.snapshot.isPinned).length;
       this.tabs.splice(insertIndex, 0, record);
@@ -70,6 +79,8 @@ export class TabManager {
 
     if (options.activate !== false || this.activeTabId === null) {
       this.activeTabId = id;
+      record.snapshot.isSuspended = false;
+      record.lastActiveAt = Date.now();
     }
 
     return { ...snapshot };
@@ -108,6 +119,7 @@ export class TabManager {
     if (!found) return false;
     this.activeTabId = tabId;
     found.snapshot.isSuspended = false;
+    found.lastActiveAt = Date.now();
     return true;
   }
 
@@ -120,6 +132,7 @@ export class TabManager {
     if (!next) return null;
     this.activeTabId = next.snapshot.id;
     next.snapshot.isSuspended = false;
+    next.lastActiveAt = Date.now();
     return this.activeTabId;
   }
 
@@ -130,6 +143,9 @@ export class TabManager {
     const record = this.tabs.find((t) => t.snapshot.id === tabId);
     if (!record) return null;
     Object.assign(record.snapshot, patch);
+    if (tabId === this.activeTabId) {
+      record.lastActiveAt = Date.now();
+    }
     return { ...record.snapshot };
   }
 
@@ -187,11 +203,7 @@ export class TabManager {
     this.tabs.splice(idx, 1);
 
     const pinnedCount = this.tabs.filter((t) => t.snapshot.isPinned).length;
-    if (nextPinned) {
-      this.tabs.splice(pinnedCount, 0, record);
-    } else {
-      this.tabs.splice(pinnedCount, 0, record);
-    }
+    this.tabs.splice(pinnedCount, 0, record);
     return true;
   }
 
@@ -211,8 +223,13 @@ export class TabManager {
     return true;
   }
 
-  createGroup(title: string, color: TabGroupColor = 'lime', initialTabId?: string): TabGroup {
-    const id = `grp-${this.groupSeq++}`;
+  createGroup(
+    title: string,
+    color: TabGroupColor = 'lime',
+    initialTabId?: string,
+    explicitId?: string
+  ): TabGroup {
+    const id = explicitId || `grp-${this.groupSeq++}`;
     const group: TabGroup = { id, title: title.trim() || 'Group', color, collapsed: false };
     this.groups.set(id, group);
     if (initialTabId) {
@@ -247,11 +264,58 @@ export class TabManager {
       .map((t) => ({ ...t.snapshot }));
   }
 
+  /**
+   * Identifies idle background tabs eligible for safe suspension.
+   * Protects active tabs, split-view panes, pinned tabs, audio-playing tabs,
+   * tabs with active downloads, agent-locked tabs, and New Tab pages.
+   */
+  suspendEligibleIdleTabs(params: {
+    maxIdleMs: number;
+    protectedTabIds?: Set<string>;
+    activeDownloadOrigins?: Set<string>;
+    now?: number;
+  }): string[] {
+    if (params.maxIdleMs <= 0) return [];
+    const now = params.now ?? Date.now();
+    const suspendedIds: string[] = [];
+
+    for (const record of this.tabs) {
+      const s = record.snapshot;
+      if (s.isSuspended) continue;
+      if (s.id === this.activeTabId) continue;
+      if (params.protectedTabIds?.has(s.id)) continue;
+      if (s.isPinned || s.isAudioPlaying || s.isLoading || s.isAgentLocked) continue;
+      if (s.url === VERB_NEWTAB_URL) continue;
+
+      if (params.activeDownloadOrigins && params.activeDownloadOrigins.size > 0) {
+        try {
+          const origin = new URL(s.url).origin;
+          if (params.activeDownloadOrigins.has(origin)) continue;
+        } catch {
+          // Ignore malformed URL.
+        }
+      }
+
+      if (now - record.lastActiveAt >= params.maxIdleMs) {
+        s.isSuspended = true;
+        record.handle?.suspend?.();
+        suspendedIds.push(s.id);
+      }
+    }
+
+    return suspendedIds;
+  }
+
+  clearGroups(): void {
+    this.groups.clear();
+  }
+
   disposeAll(): void {
     for (const tab of this.tabs) {
       tab.handle?.dispose();
     }
     this.tabs = [];
+    this.groups.clear();
     this.activeTabId = null;
   }
 }

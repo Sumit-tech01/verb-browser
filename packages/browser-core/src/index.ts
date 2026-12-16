@@ -6,6 +6,7 @@ import {
   VERB_NEWTAB_URL,
   type DownloadItemSnapshot,
   type PermissionPrompt,
+  type SplitViewState,
   type WebsiteErrorInfo,
 } from '@verb/shared-types';
 
@@ -35,14 +36,36 @@ export function computeViewportBounds(
   return { x, y, width, height };
 }
 
+export function computeSplitPaneBounds(
+  totalBounds: ViewportBounds,
+  ratio: number,
+  dividerGapPx = 6
+): { left: ViewportBounds; right: ViewportBounds } {
+  const clampedRatio = Math.max(0.2, Math.min(0.8, ratio));
+  const leftWidth = Math.max(120, Math.round(totalBounds.width * clampedRatio) - Math.floor(dividerGapPx / 2));
+  const rightX = totalBounds.x + leftWidth + dividerGapPx;
+  const rightWidth = Math.max(120, totalBounds.x + totalBounds.width - rightX);
+
+  return {
+    left: {
+      x: totalBounds.x,
+      y: totalBounds.y,
+      width: leftWidth,
+      height: totalBounds.height,
+    },
+    right: {
+      x: rightX,
+      y: totalBounds.y,
+      width: rightWidth,
+      height: totalBounds.height,
+    },
+  };
+}
+
 export function clampZoomFactor(nextFactor: number): number {
   return Math.max(0.25, Math.min(3.0, Math.round(nextFactor * 100) / 100));
 }
 
-/**
- * Chromium emits errorCode -3 (ERR_ABORTED) during legitimate redirects (e.g. YouTube ?themeRefresh=1)
- * or when a user stops loading. Never display a fatal website error screen for -3.
- */
 export function shouldIgnoreLoadError(errorCode: number): boolean {
   return errorCode === -3;
 }
@@ -54,8 +77,14 @@ export interface BrowserHostCallbacks {
   onFindResult: (result: { activeMatchOrdinal: number; matches: number }) => void;
   onShortcutFromWebContents: (shortcut: string) => void;
   onPermissionPrompt: (prompt: PermissionPrompt) => void;
-  onDownloadUpdate: (item: DownloadItemSnapshot) => void;
+  onDownloadUpdate: (item: DownloadItemSnapshot, isPrivate: boolean) => void;
   onFullscreenChanged: (isFullscreen: boolean) => void;
+  onPaneFocused: (pane: 'left' | 'right', tabId: string) => void;
+  getPersistedPermission?: (origin: string, permission: string) => 'allow' | 'deny' | null;
+  savePersistedPermission?: (origin: string, permission: string, decision: 'allow' | 'deny') => void;
+  getDownloadOptions?: () => { downloadDirectory: string; askBeforeDownload: boolean };
+  isTrackingProtectionEnabled?: () => boolean;
+  onRetryDownloadUrl?: (url: string) => void;
 }
 
 interface ViewRecord {
@@ -72,6 +101,14 @@ export class BrowserViewHost {
     rightOffset: 0,
     modalOpen: false,
   };
+  private splitView: SplitViewState = {
+    enabled: false,
+    leftTabId: null,
+    rightTabId: null,
+    ratio: 0.5,
+    focusedPane: 'left',
+  };
+  private readerActive = false;
   private isHtmlFullscreen = false;
 
   constructor(
@@ -88,6 +125,16 @@ export class BrowserViewHost {
     this.layoutActiveView();
   }
 
+  setSplitView(splitView: SplitViewState): void {
+    this.splitView = splitView;
+    this.layoutActiveView();
+  }
+
+  setReaderActive(active: boolean): void {
+    this.readerActive = active;
+    this.layoutActiveView();
+  }
+
   getWebContentsIdForTab(tabId: string): number | null {
     return this.views.get(tabId)?.view.webContents.id ?? null;
   }
@@ -99,7 +146,13 @@ export class BrowserViewHost {
     return null;
   }
 
+  hasLiveView(tabId: string): boolean {
+    return this.views.has(tabId);
+  }
+
   createViewForTab(tabId: string, partition: string, initialUrl: string): void {
+    if (this.views.has(tabId)) return;
+
     const tabSession = session.fromPartition(partition);
     this.sessionManager.configureSession(
       partition,
@@ -107,8 +160,17 @@ export class BrowserViewHost {
       {
         onPrompt: this.callbacks.onPermissionPrompt,
         resolveTabIdForWebContents: (wcId) => this.resolveTabIdForWebContents(wcId),
+        getPersistedDecision: this.callbacks.getPersistedPermission,
+        savePersistedDecision: this.callbacks.savePersistedPermission,
       },
-      { onDownloadUpdate: this.callbacks.onDownloadUpdate }
+      {
+        onDownloadUpdate: this.callbacks.onDownloadUpdate,
+        getDownloadOptions: this.callbacks.getDownloadOptions,
+        onRetryUrl: this.callbacks.onRetryDownloadUrl,
+      },
+      this.callbacks.isTrackingProtectionEnabled
+        ? { isTrackingProtectionEnabled: this.callbacks.isTrackingProtectionEnabled }
+        : undefined
     );
 
     const view = new WebContentsView({
@@ -128,19 +190,37 @@ export class BrowserViewHost {
     const record: ViewRecord = { tabId, view, partition };
     this.views.set(tabId, record);
 
+    const disposeView = () => {
+      if (!this.win.isDestroyed() && this.win.contentView.children.includes(view)) {
+        this.win.contentView.removeChildView(view);
+      }
+      if (wc.debugger.isAttached()) {
+        wc.debugger.detach();
+      }
+      if (!wc.isDestroyed()) {
+        wc.close({ waitForBeforeUnload: false });
+      }
+      this.views.delete(tabId);
+    };
+
     this.tabManager.attachHandle(tabId, {
-      dispose: () => {
-        if (!this.win.isDestroyed() && this.win.contentView.children.includes(view)) {
-          this.win.contentView.removeChildView(view);
+      dispose: disposeView,
+      suspend: disposeView,
+    });
+
+    const tabSnap = this.tabManager.getTab(tabId);
+    if (tabSnap && tabSnap.zoomFactor !== 1) {
+      wc.setZoomFactor(clampZoomFactor(tabSnap.zoomFactor));
+    }
+
+    wc.on('focus', () => {
+      if (this.splitView.enabled) {
+        if (this.splitView.leftTabId === tabId) {
+          this.callbacks.onPaneFocused('left', tabId);
+        } else if (this.splitView.rightTabId === tabId) {
+          this.callbacks.onPaneFocused('right', tabId);
         }
-        if (wc.debugger.isAttached()) {
-          wc.debugger.detach();
-        }
-        if (!wc.isDestroyed()) {
-          wc.close({ waitForBeforeUnload: false });
-        }
-        this.views.delete(tabId);
-      },
+      }
     });
 
     wc.on('will-navigate', (event, targetUrl) => {
@@ -160,7 +240,7 @@ export class BrowserViewHost {
     });
 
     wc.on('did-start-loading', () => {
-      this.tabManager.updateTab(tabId, { isLoading: true });
+      this.tabManager.updateTab(tabId, { isLoading: true, isSuspended: false });
       this.callbacks.onStateChanged();
     });
 
@@ -261,7 +341,6 @@ export class BrowserViewHost {
       this.callbacks.onFullscreenChanged(false);
     });
 
-    // Forward ONLY chorded browser shortcuts so normal typing in web inputs is never intercepted.
     wc.on('before-input-event', (event, input) => {
       const mapped = mapWebContentsShortcut(input);
       if (mapped) {
@@ -271,9 +350,20 @@ export class BrowserViewHost {
     });
 
     if (initialUrl && initialUrl !== VERB_NEWTAB_URL) {
-      this.navigateTab(tabId, initialUrl);
+      void this.navigateTab(tabId, initialUrl);
     }
     this.layoutActiveView();
+  }
+
+  wakeTabIfSuspended(tabId: string, partition: string): void {
+    const tab = this.tabManager.getTab(tabId);
+    if (!tab) return;
+    if (!this.views.has(tabId)) {
+      this.createViewForTab(tabId, partition, tab.url);
+    }
+    if (tab.isSuspended) {
+      this.tabManager.updateTab(tabId, { isSuspended: false });
+    }
   }
 
   async navigateTab(tabId: string, targetUrl: string): Promise<void> {
@@ -298,7 +388,7 @@ export class BrowserViewHost {
       throw new Error(valid.reason || 'Invalid URL');
     }
 
-    this.tabManager.updateTab(tabId, { url: valid.url, lastError: null });
+    this.tabManager.updateTab(tabId, { url: valid.url, lastError: null, isSuspended: false });
     this.layoutActiveView();
     try {
       await rec.view.webContents.loadURL(valid.url);
@@ -377,28 +467,64 @@ export class BrowserViewHost {
     this.views.get(tabId)?.view.webContents.stopFindInPage('clearSelection');
   }
 
+  /**
+   * Explicit user-triggered read-only HTML snapshot solely for local Readability extraction.
+   * Never invoked automatically in background browsing.
+   */
+  async captureHtmlForReader(tabId: string): Promise<{ url: string; html: string } | null> {
+    const rec = this.views.get(tabId);
+    if (!rec) return null;
+    const url = rec.view.webContents.getURL();
+    if (!url.startsWith('http')) return null;
+    const html = await rec.view.webContents.executeJavaScript('document.documentElement.outerHTML');
+    return { url, html: typeof html === 'string' ? html : '' };
+  }
+
+  private isTabRenderableInView(tabId: string | null): boolean {
+    if (!tabId) return false;
+    const t = this.tabManager.getTab(tabId);
+    return Boolean(t && t.url !== VERB_NEWTAB_URL && !t.lastError && !t.isSuspended);
+  }
+
   layoutActiveView(): void {
     if (this.win.isDestroyed()) return;
-    const activeId = this.tabManager.getActiveTabId();
-    const activeTab = activeId ? this.tabManager.getTab(activeId) : null;
-    const shouldHideAll =
-      !activeTab ||
-      activeTab.url === VERB_NEWTAB_URL ||
-      Boolean(activeTab.lastError) ||
-      this.insets.modalOpen;
-
     const [contentW = 1280, contentH = 820] = this.win.getContentSize();
-    const bounds = this.isHtmlFullscreen
+    const totalBounds = this.isHtmlFullscreen
       ? { x: 0, y: 0, width: contentW, height: contentH }
       : computeViewportBounds(contentW, contentH, this.insets);
 
+    const hideAll = this.insets.modalOpen || this.readerActive;
+    const desiredBounds = new Map<string, ViewportBounds>();
+
+    if (!hideAll) {
+      if (this.splitView.enabled && !this.isHtmlFullscreen) {
+        const split = computeSplitPaneBounds(totalBounds, this.splitView.ratio);
+        if (this.isTabRenderableInView(this.splitView.leftTabId)) {
+          desiredBounds.set(this.splitView.leftTabId!, split.left);
+        }
+        if (
+          this.splitView.rightTabId &&
+          this.splitView.rightTabId !== this.splitView.leftTabId &&
+          this.isTabRenderableInView(this.splitView.rightTabId)
+        ) {
+          desiredBounds.set(this.splitView.rightTabId, split.right);
+        }
+      } else {
+        const activeId = this.tabManager.getActiveTabId();
+        if (this.isTabRenderableInView(activeId)) {
+          desiredBounds.set(activeId!, totalBounds);
+        }
+      }
+    }
+
     for (const rec of this.views.values()) {
+      const target = desiredBounds.get(rec.tabId);
       const isAttached = this.win.contentView.children.includes(rec.view);
-      if (!shouldHideAll && rec.tabId === activeId) {
+      if (target) {
         if (!isAttached) {
           this.win.contentView.addChildView(rec.view);
         }
-        rec.view.setBounds(bounds);
+        rec.view.setBounds(target);
       } else if (isAttached) {
         this.win.contentView.removeChildView(rec.view);
       }
@@ -406,9 +532,6 @@ export class BrowserViewHost {
   }
 }
 
-/**
- * Maps chorded browser shortcuts inside WebContentsView without interfering with typing.
- */
 export function mapWebContentsShortcut(input: Input): string | null {
   if (input.type !== 'keyDown') return null;
   const mod = process.platform === 'darwin' ? input.meta : input.control;
@@ -425,6 +548,7 @@ export function mapWebContentsShortcut(input: Input): string | null {
   if (key === 'r') return 'reload_page';
   if (key === 'f' && !input.shift) return 'focus_find';
   if (key === 'k') return 'command_palette';
+  if (key === 'd' && !input.shift) return 'bookmark_page';
   if (key === 'n' && input.shift) return 'open_private_window';
   if (key === '=' || key === '+') return 'zoom_in';
   if (key === '-') return 'zoom_out';

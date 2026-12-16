@@ -75,7 +75,49 @@ const COMMAND_PATTERNS: Array<{ pattern: RegExp; command: DeterministicCommandTy
   { pattern: /^duplicate\s+(?:this\s+)?tab$/i, command: 'duplicate_tab', label: 'Duplicate tab' },
   { pattern: /^(?:toggle\s+)?fullscreen$/i, command: 'toggle_fullscreen', label: 'Toggle fullscreen' },
   { pattern: /^find(?:\s+in\s+page)?$/i, command: 'focus_find', label: 'Find in page' },
+  // Phase 2 Deterministic Commands
+  { pattern: /^(?:show\s+(?:my\s+)?|open\s+)?history$/i, command: 'show_history', label: 'Show history' },
+  { pattern: /^(?:open\s+|show\s+(?:my\s+)?)?bookmarks$/i, command: 'open_bookmarks', label: 'Open bookmarks' },
+  { pattern: /^(?:bookmark\s+(?:this\s+)?page|add\s+bookmark)$/i, command: 'bookmark_page', label: 'Bookmark this page' },
+  { pattern: /^(?:show\s+(?:my\s+)?|open\s+)?downloads$/i, command: 'show_downloads', label: 'Show downloads' },
+  {
+    pattern: /^(?:open\s+|enter\s+|enable\s+)?reader\s+mode$/i,
+    command: 'open_reader_mode',
+    label: 'Open reader mode',
+  },
+  {
+    pattern: /^(?:close\s+|exit\s+|disable\s+)reader\s+mode$/i,
+    command: 'close_reader_mode',
+    label: 'Close reader mode',
+  },
+  {
+    pattern: /^(?:split\s+(?:this\s+)?window|(?:open\s+)?split\s+(?:view|screen))$/i,
+    command: 'split_window',
+    label: 'Split this window',
+  },
+  {
+    pattern: /^(?:close|exit)\s+split(?:\s+(?:view|screen))?$/i,
+    command: 'close_split',
+    label: 'Close split view',
+  },
+  {
+    pattern: /^restore\s+(?:my\s+)?(?:last\s+)?session$/i,
+    command: 'restore_session',
+    label: 'Restore last session',
+  },
+  {
+    pattern: /^(?:open\s+|show\s+)?privacy(?:\s+(?:settings|center))?$/i,
+    command: 'open_privacy_settings',
+    label: 'Open privacy settings',
+  },
 ];
+
+const NAMED_WORKSPACE_SWITCH_RE =
+  /^(?:open|switch\s+to)\s+(?:my\s+)?(.+?)\s+workspace$/i;
+const NAMED_WORKSPACE_CREATE_RE =
+  /^(?:create|new)\s+(?:a\s+new\s+)?workspace(?:\s+(?:named\s+|called\s+)?(.+))?$/i;
+const NAMED_PROFILE_SWITCH_RE =
+  /^(?:open|switch\s+to)\s+(?:my\s+)?(.+?)\s+profile$/i;
 
 const AI_AGENT_INTENT_PREFIX =
   /^(?:summarize|explain|translate|compare|analyze|analyse|extract|find\s+me|apply\s+to|book|buy|order|email|draft|write\s+an?\s+email|fill\s+out|automate|ask\s+ai)\b/i;
@@ -86,6 +128,34 @@ const EXPLICIT_OPEN_PREFIX = /^(?:open|go\s+to|visit|navigate\s+to)\s+(.+)$/i;
 export function buildSearchUrl(query: string, engine: SearchEngineId = 'duckduckgo'): string {
   const fn = SEARCH_TEMPLATES[engine] ?? SEARCH_TEMPLATES.duckduckgo;
   return fn(query.trim());
+}
+
+/**
+ * Resolves a named workspace or profile unambiguously without silently picking an unrelated match.
+ */
+export function resolveNamedEntity<T extends { id: string; name: string }>(
+  items: T[],
+  rawName: string
+): { match?: T; error?: string } {
+  const target = rawName.trim().toLowerCase();
+  if (!target) {
+    return { error: 'No target name provided.' };
+  }
+  const exact = items.filter((item) => item.name.trim().toLowerCase() === target);
+  if (exact.length === 1) return { match: exact[0] };
+  if (exact.length > 1) {
+    return { error: `Multiple items match "${rawName}". Select one from the switcher.` };
+  }
+  const prefix = items.filter((item) => item.name.trim().toLowerCase().startsWith(target));
+  if (prefix.length === 1) return { match: prefix[0] };
+  if (prefix.length > 1) {
+    return {
+      error: `Ambiguous name "${rawName}" matches: ${prefix.map((p) => p.name).join(', ')}.`,
+    };
+  }
+  return {
+    error: `No match found for "${rawName}". Available: ${items.map((p) => p.name).join(', ')}.`,
+  };
 }
 
 /**
@@ -106,7 +176,7 @@ export function classifyIntent(
     };
   }
 
-  // 1. Check exact deterministic browser commands first (e.g. "open a new tab", "go back").
+  // 1. Exact deterministic browser commands
   for (const entry of COMMAND_PATTERNS) {
     if (entry.pattern.test(trimmed)) {
       return {
@@ -118,7 +188,41 @@ export function classifyIntent(
     }
   }
 
-  // 2. Check explicit "open <url>" / "visit <url>" / "go to <url>" before general URL check.
+  // 2. Named Phase 2 workspace/profile commands
+  const wsSwitch = NAMED_WORKSPACE_SWITCH_RE.exec(trimmed);
+  if (wsSwitch?.[1]) {
+    return {
+      kind: 'command',
+      rawInput,
+      command: 'switch_workspace',
+      targetName: wsSwitch[1].trim(),
+      label: `Switch workspace: ${wsSwitch[1].trim()}`,
+    };
+  }
+
+  const wsCreate = NAMED_WORKSPACE_CREATE_RE.exec(trimmed);
+  if (wsCreate) {
+    return {
+      kind: 'command',
+      rawInput,
+      command: 'create_workspace',
+      targetName: wsCreate[1]?.trim() || undefined,
+      label: wsCreate[1]?.trim() ? `Create workspace: ${wsCreate[1].trim()}` : 'Create workspace',
+    };
+  }
+
+  const profSwitch = NAMED_PROFILE_SWITCH_RE.exec(trimmed);
+  if (profSwitch?.[1]) {
+    return {
+      kind: 'command',
+      rawInput,
+      command: 'switch_profile',
+      targetName: profSwitch[1].trim(),
+      label: `Switch profile: ${profSwitch[1].trim()}`,
+    };
+  }
+
+  // 3. Explicit "open <url>" / "visit <url>" / "go to <url>"
   const openMatch = EXPLICIT_OPEN_PREFIX.exec(trimmed);
   if (openMatch && openMatch[1]) {
     const target = openMatch[1].trim();
@@ -141,7 +245,7 @@ export function classifyIntent(
     }
   }
 
-  // 3. Direct URL or blocked scheme check (e.g., "github.com", "https://...", "file:///...").
+  // 4. Direct URL or blocked scheme check
   const directUrl = normalizeExplicitUrlCandidate(trimmed);
   if (directUrl) {
     if (directUrl.ok && directUrl.url) {
@@ -160,7 +264,7 @@ export function classifyIntent(
     };
   }
 
-  // 4. Explicit "search for ..." prefix.
+  // 5. Explicit "search for ..." prefix
   const searchMatch = EXPLICIT_SEARCH_PREFIX.exec(trimmed);
   if (searchMatch && searchMatch[1]) {
     const query = searchMatch[1].trim();
@@ -174,18 +278,18 @@ export function classifyIntent(
     };
   }
 
-  // 5. Recognize unsupported Phase 3–5 AI / Autopilot requests explicitly without running an unrelated web search.
+  // 6. Unsupported Phase 3–5 AI / Autopilot prompts
   if (AI_AGENT_INTENT_PREFIX.test(trimmed) || trimmed.startsWith('@ai ') || trimmed.startsWith('/ai ')) {
     return {
       kind: 'unsupported_ai',
       rawInput,
       reason:
-        'AI Intelligence and Autopilot execution arrive in Phases 3–5. Phase 1 supports deterministic commands, URL navigation, and web search.',
+        'AI Intelligence and Autopilot execution arrive in Phases 3–5. Phase 2 supports deterministic commands, URL navigation, web search, bookmarks, history, spaces, split view, and reader mode.',
       label: 'AI / Agent (Phase 3–5)',
     };
   }
 
-  // 6. Default fallback: ordinary web search.
+  // 7. Default web search
   return {
     kind: 'search',
     rawInput,

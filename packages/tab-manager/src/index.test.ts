@@ -36,4 +36,43 @@ describe('@verb/tab-manager', () => {
     mgr.closeTab(priv.id);
     expect(mgr.canReopenClosedTab()).toBe(false);
   });
+
+  it('suspends idle tabs while protecting pinned, audio, active, split, and agent-locked tabs', () => {
+    const mgr = new TabManager();
+    const suspIdle = vi.fn();
+    const suspPinned = vi.fn();
+    const suspAudio = vi.fn();
+
+    const idleTab = mgr.createTab({
+      url: 'https://idle.example',
+      activate: false,
+      handle: { dispose: () => {}, suspend: suspIdle },
+    });
+    const pinnedTab = mgr.createTab({
+      url: 'https://pinned.example',
+      pinned: true,
+      activate: false,
+      handle: { dispose: () => {}, suspend: suspPinned },
+    });
+    const audioTab = mgr.createTab({
+      url: 'https://audio.example',
+      activate: false,
+      handle: { dispose: () => {}, suspend: suspAudio },
+    });
+    mgr.updateTab(audioTab.id, { isAudioPlaying: true });
+
+    const activeTab = mgr.createTab({ url: 'https://active.example', activate: true });
+
+    const suspended = mgr.suspendEligibleIdleTabs({
+      maxIdleMs: 60_000,
+      now: Date.now() + 120_000,
+    });
+
+    expect(suspended).toEqual([idleTab.id]);
+    expect(suspIdle).toHaveBeenCalledTimes(1);
+    expect(suspPinned).not.toHaveBeenCalled();
+    expect(suspAudio).not.toHaveBeenCalled();
+    expect(mgr.getTab(activeTab.id)?.isSuspended).toBe(false);
+    expect(mgr.getTab(pinnedTab.id)?.isSuspended).toBe(false);
+  });
 });

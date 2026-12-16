@@ -1,7 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { BrowserSettings, HomepageShortcut, RecentSiteEntry } from '@verb/shared-types';
 import { validateWebUrl } from '@verb/security';
+import type { VerbDatabase } from '@verb/database';
 
 const DEFAULT_SHORTCUTS: HomepageShortcut[] = [
   { id: 'sc-github', title: 'GitHub', url: 'https://github.com' },
@@ -10,89 +9,108 @@ const DEFAULT_SHORTCUTS: HomepageShortcut[] = [
   { id: 'sc-wiki', title: 'Wikipedia', url: 'https://www.wikipedia.org' },
 ];
 
-export const DEFAULT_SETTINGS: BrowserSettings = {
-  theme: 'dark',
-  tabLayout: 'horizontal',
-  searchEngine: 'duckduckgo',
-  reducedMotion: false,
-  shortcuts: DEFAULT_SHORTCUTS,
-  recentSites: [],
-};
+export function createDefaultSettings(defaultDownloadDir = ''): BrowserSettings {
+  return {
+    theme: 'dark',
+    tabLayout: 'horizontal',
+    searchEngine: 'duckduckgo',
+    reducedMotion: false,
+    showBookmarksBar: true,
+    shortcuts: DEFAULT_SHORTCUTS,
+    recentSites: [],
+    reader: {
+      theme: 'dark',
+      fontSizePx: 18,
+      lineHeight: 1.7,
+      maxWidthPx: 720,
+    },
+    privacy: {
+      historyRetentionDays: 90,
+      excludedDomains: [],
+      blockThirdPartyCookies: false,
+      trackingProtectionEnabled: false,
+      askBeforeDownload: false,
+      downloadDirectory: defaultDownloadDir,
+      tabSleepMinutes: 30,
+      startupBehavior: 'restore',
+      startupUrls: [],
+    },
+  };
+}
 
 /**
- * Persists non-secret user preferences and shortcuts to JSON on disk.
- * Never stores credentials, cookies, or private-browsing history.
+ * Profile-scoped non-secret settings store backed by SQLite (@verb/database).
+ * Never stores credentials, cookies, or private-browsing visits.
  */
 export class SettingsStore {
-  private readonly filePath: string;
-  private settings: BrowserSettings;
+  constructor(
+    private readonly db: VerbDatabase,
+    private readonly defaultDownloadDir = ''
+  ) {}
 
-  constructor(userDataDir: string) {
-    this.filePath = path.join(userDataDir, 'verb-settings.json');
-    this.settings = this.load();
+  getForProfile(profileId: string): BrowserSettings {
+    const defaults = createDefaultSettings(this.defaultDownloadDir);
+    const stored = this.db.getProfileSettings(profileId, defaults);
+    return {
+      ...defaults,
+      ...stored,
+      shortcuts: Array.isArray(stored.shortcuts) ? sanitizeShortcuts(stored.shortcuts) : defaults.shortcuts,
+      recentSites: Array.isArray(stored.recentSites) ? sanitizeRecentSites(stored.recentSites) : [],
+      reader: { ...defaults.reader, ...(stored.reader ?? {}) },
+      privacy: {
+        ...defaults.privacy,
+        ...(stored.privacy ?? {}),
+        downloadDirectory: stored.privacy?.downloadDirectory || this.defaultDownloadDir,
+      },
+    };
   }
 
-  private load(): BrowserSettings {
-    try {
-      if (!fs.existsSync(this.filePath)) {
-        return structuredClone(DEFAULT_SETTINGS);
-      }
-      const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<BrowserSettings>;
-      return {
-        theme: raw.theme === 'light' ? 'light' : 'dark',
-        tabLayout: raw.tabLayout === 'vertical' ? 'vertical' : 'horizontal',
-        searchEngine:
-          raw.searchEngine === 'google' ||
-          raw.searchEngine === 'bing' ||
-          raw.searchEngine === 'startpage'
-            ? raw.searchEngine
-            : 'duckduckgo',
-        reducedMotion: Boolean(raw.reducedMotion),
-        shortcuts: Array.isArray(raw.shortcuts) ? sanitizeShortcuts(raw.shortcuts) : DEFAULT_SHORTCUTS,
-        recentSites: Array.isArray(raw.recentSites) ? sanitizeRecentSites(raw.recentSites) : [],
-      };
-    } catch {
-      return structuredClone(DEFAULT_SETTINGS);
+  updateForProfile(
+    profileId: string,
+    patch: {
+      theme?: BrowserSettings['theme'];
+      tabLayout?: BrowserSettings['tabLayout'];
+      searchEngine?: BrowserSettings['searchEngine'];
+      reducedMotion?: boolean;
+      showBookmarksBar?: boolean;
+      shortcuts?: HomepageShortcut[];
+      reader?: Partial<BrowserSettings['reader']>;
+      privacy?: Partial<BrowserSettings['privacy']>;
     }
+  ): BrowserSettings {
+    const cur = this.getForProfile(profileId);
+    const next: BrowserSettings = {
+      ...cur,
+      ...(patch.theme ? { theme: patch.theme } : {}),
+      ...(patch.tabLayout ? { tabLayout: patch.tabLayout } : {}),
+      ...(patch.searchEngine ? { searchEngine: patch.searchEngine } : {}),
+      ...(typeof patch.reducedMotion === 'boolean' ? { reducedMotion: patch.reducedMotion } : {}),
+      ...(typeof patch.showBookmarksBar === 'boolean'
+        ? { showBookmarksBar: patch.showBookmarksBar }
+        : {}),
+      ...(patch.shortcuts ? { shortcuts: sanitizeShortcuts(patch.shortcuts) } : {}),
+      reader: { ...cur.reader, ...(patch.reader ?? {}) },
+      privacy: { ...cur.privacy, ...(patch.privacy ?? {}) },
+    };
+    this.db.saveProfileSettings(profileId, next);
+    return next;
   }
 
-  private save(): void {
-    try {
-      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      fs.writeFileSync(this.filePath, JSON.stringify(this.settings, null, 2), 'utf8');
-    } catch {
-      // Non-fatal persistence failure; keep in-memory state intact.
-    }
-  }
-
-  get(): BrowserSettings {
-    return structuredClone(this.settings);
-  }
-
-  update(patch: Partial<BrowserSettings>): BrowserSettings {
-    if (patch.theme) this.settings.theme = patch.theme;
-    if (patch.tabLayout) this.settings.tabLayout = patch.tabLayout;
-    if (patch.searchEngine) this.settings.searchEngine = patch.searchEngine;
-    if (typeof patch.reducedMotion === 'boolean') this.settings.reducedMotion = patch.reducedMotion;
-    if (patch.shortcuts) this.settings.shortcuts = sanitizeShortcuts(patch.shortcuts);
-    this.save();
-    return this.get();
-  }
-
-  recordVisit(url: string, title: string, isPrivate: boolean): BrowserSettings {
-    if (isPrivate) return this.get();
+  recordVisitForProfile(profileId: string, url: string, title: string, isPrivate: boolean): BrowserSettings {
+    const cur = this.getForProfile(profileId);
+    if (isPrivate) return cur;
     const check = validateWebUrl(url);
-    if (!check.ok || !check.url || check.isInternalNewTab) return this.get();
+    if (!check.ok || !check.url || check.isInternalNewTab) return cur;
 
-    const filtered = this.settings.recentSites.filter((entry) => entry.url !== check.url);
+    const filtered = cur.recentSites.filter((entry) => entry.url !== check.url);
     filtered.unshift({
       url: check.url,
       title: (title || check.url).slice(0, 120),
       visitedAt: Date.now(),
     });
-    this.settings.recentSites = filtered.slice(0, 8);
-    this.save();
-    return this.get();
+    const next: BrowserSettings = { ...cur, recentSites: filtered.slice(0, 8) };
+    this.db.saveProfileSettings(profileId, next);
+    return next;
   }
 }
 

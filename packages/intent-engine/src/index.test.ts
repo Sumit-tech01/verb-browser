@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classifyIntent } from './index.js';
+import { classifyIntent, resolveNamedEntity } from './index.js';
 
 describe('@verb/intent-engine Tier 1', () => {
   it('recognizes explicit URLs and open commands', () => {
@@ -16,8 +16,8 @@ describe('@verb/intent-engine Tier 1', () => {
     expect(res.kind).toBe('unsupported_ai');
   });
 
-  it('parses all deterministic browser commands without an LLM', () => {
-    const cases: Array<[string, string]> = [
+  it('parses Phase 1 and Phase 2 deterministic browser commands without an LLM', () => {
+    const cases: Array<[string, string, string?]> = [
       ['Open a new tab', 'new_tab'],
       ['Close this tab', 'close_tab'],
       ['Close all other tabs', 'close_other_tabs'],
@@ -30,15 +30,39 @@ describe('@verb/intent-engine Tier 1', () => {
       ['Zoom in', 'zoom_in'],
       ['Zoom out', 'zoom_out'],
       ['Reset zoom', 'zoom_reset'],
+      ['Show my history', 'show_history'],
+      ['Open bookmarks', 'open_bookmarks'],
+      ['Bookmark this page', 'bookmark_page'],
+      ['Show my downloads', 'show_downloads'],
+      ['Open my College workspace', 'switch_workspace', 'College'],
+      ['Create a new workspace', 'create_workspace'],
+      ['Switch to my Personal profile', 'switch_profile', 'Personal'],
+      ['Open reader mode', 'open_reader_mode'],
+      ['Close reader mode', 'close_reader_mode'],
+      ['Split this window', 'split_window'],
+      ['Restore my last session', 'restore_session'],
+      ['Open privacy settings', 'open_privacy_settings'],
     ];
 
-    for (const [input, expectedCmd] of cases) {
+    for (const [input, expectedCmd, expectedTarget] of cases) {
       const parsed = classifyIntent(input);
       expect(parsed.kind).toBe('command');
       if (parsed.kind === 'command') {
         expect(parsed.command).toBe(expectedCmd);
+        if (expectedTarget) expect(parsed.targetName).toBe(expectedTarget);
       }
     }
+  });
+
+  it('validates named workspace/profile resolution without picking unrelated entries', () => {
+    const workspaces = [
+      { id: '1', name: 'Personal' },
+      { id: '2', name: 'College' },
+      { id: '3', name: 'College CS' },
+    ];
+    expect(resolveNamedEntity(workspaces, 'Personal').match?.id).toBe('1');
+    expect(resolveNamedEntity(workspaces, 'Coll').error).toContain('Ambiguous');
+    expect(resolveNamedEntity(workspaces, 'Unknown').error).toContain('No match');
   });
 
   it('recognizes explicit and implicit search queries', () => {

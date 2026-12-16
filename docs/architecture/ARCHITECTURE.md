@@ -1,6 +1,6 @@
 # System Architecture — Verb. Browser
 
-**Version:** 0.1 (Phase 0 Baseline)  
+**Version:** 0.2 (Phase 2 Implemented)  
 **Date:** 2026-12-16  
 
 ---
@@ -57,32 +57,36 @@ Verb uses a strict **multi-process privilege separation** built on Electron:
    - Execution loop: `Understand → Plan → Observe → Propose → Authorize → Execute → Verify → Report`.
    - The LLM **never** directly executes browser actions or JavaScript. It returns a typed tool proposal; `permission-engine` validates epoch, element safety, domain rules, and approval bindings before `agent-tools` dispatches CDP commands.
 5. **Session & Storage Architecture (`session-manager` + `database`):**
-   - Website cookies, IndexedDB, and storage live inside Chromium session partitions (`persist:verb-profile-<id>` for persistent profiles; non-persistent `verb-private-<id>` for Private mode).
-   - App state, tasks, receipts, notes, and opt-in embeddings live in SQLite (`better-sqlite3` + `sqlite-vec`) with schema migrations. Authentication cookies are **never** copied into SQLite.
+   - Website cookies, IndexedDB, and storage live inside Chromium session partitions (`persist:verb-profile-<id>` / `persist:verb-default` for persistent profiles; non-persistent `verb-private-<id>` for Private mode).
+   - App state, bookmarks, history, download metadata, workspaces, site permissions, and session recovery snapshots live in local SQLite via `node:sqlite` (`@verb/database`, [ADR-006](../decisions/ADR-006-sqlite-engine.md)) with versioned migrations and `VACUUM INTO` backups (`sqlite-vec` deferred to Phase 8). Authentication cookies and passwords are **never** copied into SQLite.
 
 ---
 
-## 3. Target Monorepo Layout
+## 3. Monorepo Layout
 
 ```text
 verb-browser/
 ├── apps/
 │   ├── phase0-prototype/   # Phase 0 feasibility harness (kept for regression)
-│   └── desktop/            # Phase 1+ production Electron app (main, preload, renderer)
-├── packages/               # Implemented Phase 1 foundation modules
+│   └── desktop/            # Phase 1–2 Electron desktop app (main, preload, renderer)
+├── packages/               # Implemented Phase 1–2 foundation modules
 │   ├── shared-types/       # Domain types + Zod IPC schemas
-│   ├── security/           # URL validation, IPC sender guard, permissions, safeStorage check
+│   ├── security/           # URL validation, IPC sender guard, URL redaction, safe filenames
+│   ├── database/           # node:sqlite persistence, migrations, Netscape HTML bookmarks I/O
+│   ├── reader-engine/      # @mozilla/readability + linkedom + sanitize-html article pipeline
 │   ├── intent-engine/      # Tier 1 deterministic URL/search/command parser
-│   ├── tab-manager/        # Tabs, groups, pinning, search, closed stack, resource disposal
-│   ├── session-manager/    # Persistent/private partitions, permission prompts, downloads
-│   ├── browser-core/       # WebContentsView lifecycle, zoom, find, fullscreen, shortcuts
+│   ├── tab-manager/        # Tabs, groups, pinning, search, closed stack, idle sleep logic
+│   ├── session-manager/    # Persistent/private partitions, permissions, downloads, basic tracker opt-in
+│   ├── browser-core/       # WebContentsView lifecycle, split view, zoom, find, fullscreen, lazy wake
 │   └── design-system/      # Carbon/Lime/Paper CSS tokens + reduced-motion support
 ├── docs/
+│   ├── architecture/       # ARCHITECTURE, DATABASE_SCHEMA, PROFILE_ISOLATION, SESSION_RESTORATION
 │   ├── compatibility/      # Live auth & website media matrices
-│   ├── benchmarks/         # Phase 1 baseline measurements
+│   ├── benchmarks/         # Phase 1 & Phase 2 baseline measurements
+│   ├── security/           # SECURITY.md & PHASE2_SECURITY_REVIEW.md
 │   └── reports/            # Phase reports
 └── tests/
     ├── compatibility/      # Live Electron compat probe
-    └── end-to-end/         # Playwright desktop smoke & benchmark suites
+    └── end-to-end/         # Playwright desktop smoke, Phase 2 E2E, and benchmark suites
 ```
-*(Remaining packages such as `ai-runtime`, `model-manager`, `agent-engine`, `voice-engine`, `database`, and `apps/website` will be added progressively in Phases 2–11.)*
+*(Remaining packages such as `ai-runtime`, `model-manager`, `agent-engine`, `voice-engine`, `memory-engine`, `workflow-engine`, and `apps/website` will be added progressively in Phases 3–11.)*
