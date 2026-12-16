@@ -1,0 +1,28 @@
+# Development Roadmap — Verb.
+
+**Date:** 2026-12-16  
+**Founder:** Sumit Jagtap  
+
+> **Rule:** Implemented ≠ Tested ≠ Released. No phase or release is declared complete without executing its verification matrix and recording actual results in `docs/PROGRESS.md`.
+
+---
+
+## Phases 0–14
+
+| Phase | Name | Primary Deliverables | Exit Gate |
+| :--- | :--- | :--- | :--- |
+| **Phase 0** | **Research & Feasibility** | 9 research docs, PRD, Architecture, Security, Design System, ADRs, AGENTS.md, Progress tracker, minimal Electron `WebContentsView` + CDP + Ollama prototype | Prototype runs & validated; founder approves Phase 1 |
+| **Phase 1** | **Core Browser Foundation** | `apps/desktop`, `browser-core`, `tab-manager`, `session-manager`, `intent-engine` (Tier 1), `security` baseline, horizontal/vertical tabs, back/forward/reload/stop, persistent sessions | Traditional browsing & multi-tab tests pass |
+| **Phase 2** | **Traditional Browser Experience** | SQLite migrations (`database`), bookmarks, history, downloads, profiles, private browsing, session restore, shortcuts, themes, reader mode, split-screen, DevTools | Full browser test suite green; private mode isolation verified |
+| **Phase 3** | **Local AI Runtime** | `model-manager`, `ai-runtime` (`node-llama-cpp` UtilityProcess + Ollama adapter), `Verb Pulse` hardware detector, SHA-256 model downloads, streaming & cancellation | First local model loads, streams, cancels & unloads cleanly |
+| **Phase 4** | **Verb Intelligence** | AI sidebar, page understanding, `Verb Lens` selection actions, PDF reading, multi-tab context, citations, conversation history | Citations verified; zero private-mode leakage |
+| **Phase 5** | **Verb Autopilot & Proof** | `agent-engine`, `agent-tools` (typed CDP tools), `permission-engine`, state machine, loop detection, `Verb Proof` receipts | ≥80% read-only benchmark tasks; 0 fabricated completions |
+| **Phase 6** | **Verb Guard Hardening** | Approval center, exact-payload binding, secret redaction, prompt-injection test suite, emergency stop, `safeStorage` checks | 0 unauthorized consequential actions in security tests |
+| **Phase 7** | **Verb Voice** | `voice-engine` (Silero VAD + `whisper.cpp` + Kokoro/Piper), continuous conversation, barge-in (<250 ms target), English/Hindi/Marathi eval, deterministic voice stop | Latency & interruption benchmarks measured on ref hardware |
+| **Phase 8** | **Productivity Intelligence** | `Verb Spaces`, `Verb Compare`, `Verb Notes`, `Verb Memory` (`sqlite-vec` semantic vault), retention/export/wipe | Memory exclusions & comparison source URLs verified |
+| **Phase 9** | **Verb Replay & Studio** | `workflow-engine`, permitted action recorder (excluding passwords/OTPs/payments), parameterized editor, replay, `Verb Studio` templates | Sensitive fields never recorded; replay verified |
+| **Phase 10** | **Performance Optimization** | Baseline & optimization of startup (<5s target), idle RAM/CPU, tab suspension, low-memory graceful degradation | Measurable before/after benchmarks published |
+| **Phase 11** | **Public Website** | `apps/website` (Astro + Tailwind) deployed to `verb.sumitjagtap.dev` on Cloudflare Pages, SEO, founder page, legal/privacy/licenses | Real downloads & honest docs only |
+| **Phase 12** | **Cross-Platform Packaging** | `electron-builder` targets (Win x64, macOS x64/arm64 DMG, Linux AppImage/`.deb`), `verb-releases` public repo, SHA-256 + signatures | Independently tested install/run on every advertised OS |
+| **Phase 13** | **Private Alpha Testing** | Consenting testers, real-task evaluation, crash/security fixes | Zero critical security or data-loss bugs |
+| **Phase 14** | **Public Beta** | Verified public binaries, honest release notes, issue triage | Public release checklist 100% passed |

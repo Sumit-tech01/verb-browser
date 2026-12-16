@@ -1,0 +1,52 @@
+# Security & Privacy Architecture — Verb.
+
+**Version:** 0.1 (Phase 0 Baseline)  
+**Date:** 2026-12-16  
+**Status:** Release-Blocking Engineering Baseline  
+
+---
+
+## 1. Security Threat Model
+
+Verb defends against five primary threat classes:
+1. **Malicious Webpages Exploiting the Renderer/IPC:** XSS or rogue scripts attempting to reach Node.js or Electron IPC APIs.
+2. **Indirect Prompt Injection (OWASP LLM01):** Webpage text, hidden DOM elements, ARIA attributes, or comments attempting to hijack `Verb Autopilot`.
+3. **Unauthorized Consequential Actions:** Agents submitting forms, sending messages, deleting data, or purchasing items without bound human consent.
+4. **Credential & Session Exposure:** Passwords, OTPs, payment fields, or session cookies leaking into LLM prompts, logs, screenshots, or AI memory.
+5. **Supply-Chain & Update Tampering:** Compromised model downloads, dependency vulnerabilities, or forged application update metadata.
+
+---
+
+## 2. Mandatory Electron Security Controls
+
+Every `BrowserWindow` and `WebContentsView` MUST enforce:
+- `nodeIntegration: false`
+- `contextIsolation: true`
+- `sandbox: true`
+- `webSecurity: true`
+- `allowRunningInsecureContent: false`
+- Strict IPC sender validation (`validateIpcSender(event)`) confirming requests originate solely from the trusted app UI frame.
+- Zero `--remote-debugging-port` exposure in packaged builds.
+- `will-navigate` and `setWindowOpenHandler` blocking dangerous schemes (`file://` from remote origins, `javascript:`, `vbscript:`, unapproved custom protocols).
+- Strict `Content-Security-Policy` on trusted UI views.
+
+---
+
+## 3. Agent Policy Engine (`Verb Guard` & `permission-engine`)
+
+1. **Typed Tool Registry Only:** Only explicitly validated schemas (`navigate`, `search`, `observePage`, `listTabs`, `openTab`, `closeTab`, `switchTab`, `clickElement`, `typeText`, `scrollPage`, `extractText`, `extractLinks`, `waitForCondition`, `verifyCondition`, `requestApproval`, `finishTask`, `cancelTask`) exist. Arbitrary `Runtime.evaluate` is **forbidden** as an LLM tool.
+2. **Navigation Epoch & Element Ref Binding:** Every observed `elementRef` binds to `(tabId, navigationEpoch, backendDOMNodeId)`. Page navigation invalidates prior references immediately.
+3. **Untrusted Data Isolation:** Observed webpage content is delimited and tagged untrusted; it can never grant permissions, widen domain scopes, or bypass approval states.
+4. **Sensitive Input Hard Block:** `typeText` inspects element type/attributes via CDP (`DOM.describeNode` / AX properties) and deterministically refuses `password`, `one-time-code`, and credit-card/CVV inputs.
+5. **Exact-Payload Consequential Approvals:** Sending messages/emails, public posts, form/job submissions, file uploads, account modifications, deletions, and financial actions pause in `AwaitingApproval` and bind approval to `(actionType, origin, payloadSha256)`. Any mutation invalidates the approval.
+6. **Emergency Kill Controls:** Immediate single-action stop for all agent tasks, pause/cancel current task, mute microphone, end voice session, revoke site permission, disable AI, and wipe local AI memory.
+
+---
+
+## 4. Secrets, Privacy & Update Integrity
+
+- **OS Keychain (`safeStorage`):** Check `safeStorage.getSelectedStorageBackend()` before storing secrets. On Linux, if `basic_text` fallback is detected (missing `libsecret`/KWallet), refuse silent insecure storage and notify the user explicitly.
+- **Private Browsing Isolation:** Ephemeral Chromium partition (`verb-private-*`); zero writes to `history_entries`, `memory_items`, `embeddings`, or `conversations`.
+- **Log Redaction:** Execution logs and `Verb Proof` receipts redact bearer tokens, email/phone patterns where configured, and never capture password field values.
+- **Model & Binary Integrity:** Every downloaded GGUF/voice model and release installer must verify against a pinned SHA-256 checksum (and cryptographic signature for app updates before enabling auto-updates).
+- **Zero Default Telemetry:** No background analytics or browsing data leaves the machine.

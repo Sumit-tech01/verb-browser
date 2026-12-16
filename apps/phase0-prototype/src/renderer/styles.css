@@ -1,0 +1,271 @@
+:root {
+  --carbon: #111111;
+  --carbon-elevated: #1a1a1a;
+  --lime: #a3e635;
+  --paper: #f5f5f5;
+  --neutral: #737373;
+  --border: #2a2a2a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--carbon);
+  color: var(--paper);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', system-ui, sans-serif;
+  font-size: 13px;
+  overflow: hidden;
+}
+
+.chrome-top {
+  height: 84px;
+  background: var(--carbon);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px 6px;
+  gap: 6px;
+}
+
+.tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+}
+
+.brand-mark {
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.03em;
+  color: var(--paper);
+  padding: 0 6px;
+}
+
+.brand-mark span {
+  color: var(--lime);
+}
+
+.tab-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  overflow-x: auto;
+}
+
+.tab-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 210px;
+  min-width: 100px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--carbon-elevated);
+  border: 1px solid var(--border);
+  color: var(--neutral);
+  cursor: pointer;
+}
+
+.tab-item.active {
+  background: #222222;
+  border-color: var(--lime);
+  color: var(--paper);
+}
+
+.tab-title {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.tab-close {
+  border: none;
+  background: transparent;
+  color: var(--neutral);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+}
+
+.tab-close:hover {
+  color: var(--paper);
+}
+
+.tab-actions,
+.nav-buttons,
+.right-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+}
+
+.icon-btn,
+.pill-btn,
+.go-btn {
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--carbon-elevated);
+  color: var(--paper);
+  cursor: pointer;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.icon-btn {
+  width: 28px;
+  padding: 0;
+}
+
+.icon-btn:hover,
+.pill-btn:hover {
+  border-color: var(--neutral);
+}
+
+.pill-btn.accent,
+.go-btn {
+  background: var(--lime);
+  color: var(--carbon);
+  border-color: var(--lime);
+  font-weight: 600;
+}
+
+.intent-form {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--carbon-elevated);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px 4px 2px 8px;
+  height: 32px;
+}
+
+.intent-form:focus-within {
+  border-color: var(--lime);
+}
+
+.intent-form input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--paper);
+  font-size: 13px;
+}
+
+.session-badge,
+.status-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--neutral);
+}
+
+.session-badge.private {
+  border-color: #f59e0b;
+  color: #f59e0b;
+}
+
+.status-pill.ok {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.sidebar {
+  position: fixed;
+  top: 84px;
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  background: var(--carbon);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+}
+
+.sidebar.hidden {
+  display: none;
+}
+
+.sidebar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.agent-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-box label,
+.section-title {
+  font-size: 11px;
+  color: var(--neutral);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.agent-row {
+  display: flex;
+  gap: 6px;
+}
+
+.agent-row input {
+  flex: 1;
+  height: 28px;
+  background: var(--carbon-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--paper);
+  padding: 0 8px;
+}
+
+.log-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+#inspector-output {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  background: var(--carbon-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--paper);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

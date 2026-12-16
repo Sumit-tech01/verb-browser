@@ -1,0 +1,16 @@
+{
+  "name": "@verb/phase0-prototype",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Phase 0 minimal feasibility prototype for Verb. (Electron WebContentsView + CDP + Policy Engine + Ollama)",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "verify": "node src/verify.mjs",
+    "lint": "node --check src/main.mjs && node --check src/preload.cjs && node --check src/policy.mjs && node --check src/cdp-agent.mjs && node --check src/ollama-client.mjs && node --check src/verify.mjs && node --check src/renderer/app.js"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}

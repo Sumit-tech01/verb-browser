@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none';"
+    />
+    <title>verb. — Phase 0 Feasibility Prototype</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="chrome-top">
+      <div class="tab-bar">
+        <div class="brand-mark">verb<span>.</span></div>
+        <div id="tab-strip" class="tab-strip" role="tablist" aria-label="Browser tabs"></div>
+        <div class="tab-actions">
+          <button id="btn-new-tab" class="icon-btn" title="New Tab">+</button>
+          <button id="btn-private-tab" class="pill-btn" title="New Private Tab">Private</button>
+        </div>
+      </div>
+
+      <div class="nav-bar">
+        <div class="nav-buttons">
+          <button id="btn-back" class="icon-btn" title="Back">&#8592;</button>
+          <button id="btn-forward" class="icon-btn" title="Forward">&#8594;</button>
+          <button id="btn-reload" class="icon-btn" title="Reload">&#8635;</button>
+          <button id="btn-stop" class="icon-btn" title="Stop">&#10005;</button>
+        </div>
+
+        <form id="intent-form" class="intent-form">
+          <span id="session-badge" class="session-badge">PERSIST</span>
+          <input
+            id="intent-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Enter URL or search query (e.g. https://example.com)..."
+          />
+          <button type="submit" class="go-btn">Go</button>
+        </form>
+
+        <div class="right-controls">
+          <span id="ollama-pill" class="status-pill">AI: Checking...</span>
+          <button id="btn-sidebar" class="pill-btn accent">Lab Sidebar</button>
+        </div>
+      </div>
+    </header>
+
+    <aside id="sidebar" class="sidebar hidden" aria-label="Phase 0 Feasibility Inspector">
+      <div class="sidebar-header">
+        <strong>Phase 0 Lab</strong>
+        <button id="btn-observe" class="pill-btn accent">Observe AX Tree</button>
+      </div>
+
+      <div class="agent-box">
+        <label for="agent-objective">Local AI Objective (Ollama)</label>
+        <div class="agent-row">
+          <input
+            id="agent-objective"
+            type="text"
+            placeholder="e.g. Find the main link on this page"
+          />
+          <button id="btn-propose" class="pill-btn">Propose</button>
+        </div>
+      </div>
+
+      <div class="log-pane">
+        <div class="section-title">Observation &amp; Policy Log</div>
+        <pre id="inspector-output">Click "Observe AX Tree" to inspect the active WebContentsView via internal CDP.</pre>
+      </div>
+    </aside>
+
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>
