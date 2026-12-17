@@ -1,6 +1,6 @@
 # Security & Privacy Architecture — Verb.
 
-**Version:** 0.4 (Phase 4 Implemented)  
+**Version:** 0.5 (Phase 5 Implemented)  
 **Date:** 2026-12-17  
 **Status:** Release-Blocking Engineering Baseline  
 
@@ -78,3 +78,9 @@ Every `BrowserWindow` and `WebContentsView` MUST enforce:
 - **Fixed-Purpose DOM Extraction (Zero LLM JS Execution):** Only application-owned constants (`SAFE_PAGE_CONTEXT_SCRIPT`, `SAFE_SELECTION_SCRIPT`) execute in `BrowserViewHost` to collect visible headings, text, and selection—explicitly excluding `password`, `hidden`, `one-time-code`, `cc-` fields, `document.cookie`, `localStorage`, and private/suspended tabs.
 - **Untrusted Context Boundaries & Secret Redaction:** Webpage text is sanitized by `redactSensitiveContextText`, wrapped in `<<UNTRUSTED_WEB_CONTEXT ...>>` tags, verified by `detectUntrustedInjectionSignals`, bound to `(profileId, tabId, navigationEpoch)` with instant stale detection on navigation, and validated via `validateSourceCitations` + `sanitizeMarkdownLinks` (`SafeMarkdown` React-only renderer with zero `dangerouslySetInnerHTML`).
 - **Read-Only `Act` Gate & Private Volatility:** `Verb Intent` rejects `Act` requests cleanly (`act_unavailable`); Private Window and Ephemeral chats stay strictly in volatile memory with zero SQLite rows. See [Phase 4 Security Review](./PHASE4_SECURITY_REVIEW.md) and [Prompt Injection Tests](./PROMPT_INJECTION_TESTS.md).
+
+---
+
+## 9. Phase 5 Implemented Controls (`@verb/permission-engine`, `@verb/agent-tools`, `@verb/task-verification`, `@verb/agent-engine`)
+- **Opaque CDP Grounding (Zero LLM `Runtime.evaluate`):** `@verb/agent-tools` reads visible active-tab AX/DOM trees via Electron `webContents.debugger` (`observePageViaCdp`) and exposes only opaque `refId` tokens (`e1`, ...) bound to `(profileId, tabId, origin, frameId, navigationEpoch, observationGen)`. Live pre-action DOM sensitivity re-verification (`verifyLiveElementSensitivity`) defeats TOCTOU attribute swaps.
+- **Independent `Verb Guard` Policy & Single-Use Approvals:** `evaluateAgentToolPolicy` enforces task origin allowlists, hard-blocks password/OTP/card inputs (`require_manual_takeover`), pauses fixture submissions with single-use `(actionType, destinationOrigin, targetIdentity, exactPayload, navigationEpoch, payloadSha256)` tokens, blocks Private Windows, and keeps real external consequential actions `unsupported` until Phase 6 review. See [Phase 5 Threat Model](./PHASE5_THREAT_MODEL.md), [Phase 5 Security Review](./PHASE5_SECURITY_REVIEW.md), and [Agent Prompt-Injection Tests](./AGENT_PROMPT_INJECTION_TESTS.md).

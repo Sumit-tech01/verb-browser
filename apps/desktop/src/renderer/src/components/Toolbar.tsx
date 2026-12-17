@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookOpen,
   Bookmark,
+  Bot,
   Columns2,
   Command,
   Download,
@@ -40,11 +41,14 @@ interface ToolbarProps {
   activeProfile: ProfileRecord;
   isPrivateWindow: boolean;
   intelligenceOpen: boolean;
+  autopilotOpen: boolean;
+  agentRunning: boolean;
   feedback: { kind: string; message: string } | null;
   onClearFeedback: () => void;
   onOpenPalette: () => void;
   onOpenPanel: (panel: ActivePanelId) => void;
   onToggleIntelligence: () => void;
+  onToggleAutopilot: () => void;
 }
 
 export function Toolbar({
@@ -56,11 +60,14 @@ export function Toolbar({
   activeProfile,
   isPrivateWindow,
   intelligenceOpen,
+  autopilotOpen,
+  agentRunning,
   feedback,
   onClearFeedback,
   onOpenPalette,
   onOpenPanel,
   onToggleIntelligence,
+  onToggleAutopilot,
 }: ToolbarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState('');
@@ -131,11 +138,13 @@ export function Toolbar({
         ? 'NAV'
         : previewIntent.kind === 'ask'
           ? 'ASK'
-          : previewIntent.kind === 'act_unavailable'
-            ? 'ACT (P5)'
-            : previewIntent.kind === 'unsupported_ai'
-              ? 'BLOCKED'
-              : 'SEARCH';
+          : previewIntent.kind === 'act'
+            ? 'ACT'
+            : previewIntent.kind === 'act_unavailable'
+              ? 'ACT (LOCKED)'
+              : previewIntent.kind === 'unsupported_ai'
+                ? 'BLOCKED'
+                : 'SEARCH';
 
   const zoomPct = Math.round((activeTab?.zoomFactor ?? 1) * 100);
 
@@ -218,7 +227,9 @@ export function Toolbar({
 
         <span
           className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-            previewIntent?.kind === 'command' || previewIntent?.kind === 'ask'
+            previewIntent?.kind === 'command' ||
+            previewIntent?.kind === 'ask' ||
+            previewIntent?.kind === 'act'
               ? 'bg-[#A3E635] text-[#111111]'
               : previewIntent?.kind === 'unsupported_ai' || previewIntent?.kind === 'act_unavailable'
                 ? 'bg-amber-500/20 text-amber-400'
@@ -347,6 +358,26 @@ export function Toolbar({
           aria-label="Verb Intelligence"
         >
           <Sparkles className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleAutopilot}
+          className={`relative h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium transition-colors ${
+            autopilotOpen
+              ? 'bg-[#A3E635] text-[#111111]'
+              : 'hover:bg-[var(--verb-surface-elevated)] text-[var(--verb-text-muted)] hover:text-[#A3E635]'
+          }`}
+          title="Toggle Verb Autopilot Sidebar (Cmd/Ctrl+Shift+A)"
+          aria-label="Verb Autopilot"
+        >
+          <Bot className="w-3.5 h-3.5" />
+          {agentRunning && (
+            <span
+              aria-label="Autopilot Running"
+              className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"
+            />
+          )}
         </button>
 
         <button

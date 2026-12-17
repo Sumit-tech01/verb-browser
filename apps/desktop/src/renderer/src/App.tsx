@@ -12,16 +12,26 @@ import { SplitViewBar } from './components/SplitViewBar.js';
 import { ReaderView } from './components/ReaderView.js';
 import { ManagementModal } from './components/ManagementModal.js';
 import { IntelligenceSidebar } from './components/IntelligenceSidebar.js';
+import { AutopilotSidebar } from './components/AutopilotSidebar.js';
 
 const IS_MAC = navigator.userAgent.includes('Macintosh');
+const AGENT_TERMINAL_STATES = new Set([
+  'completed',
+  'partially_completed',
+  'failed',
+  'cancelled',
+  'interrupted',
+]);
 
 export function App() {
   const {
     browserState,
     pulseSnapshot,
     assistantSnapshot,
+    autopilotSnapshot,
     streamingTextByMessageId,
     sidebarOpen,
+    sidebarMode,
     sidebarWidth,
     commandPaletteOpen,
     activePanel,
@@ -29,6 +39,7 @@ export function App() {
     setBrowserState,
     setPulseSnapshot,
     setAssistantSnapshot,
+    setAutopilotSnapshot,
     appendStreamDelta,
     clearStreamDelta,
     setSidebarOpen,
@@ -43,10 +54,12 @@ export function App() {
     void window.verbBrowser.getState().then(setBrowserState);
     void window.verbBrowser.getPulseSnapshot().then(setPulseSnapshot);
     void window.verbBrowser.getAssistantSnapshot().then(setAssistantSnapshot);
+    void window.verbBrowser.getAutopilotSnapshot().then(setAutopilotSnapshot);
 
     const unsubState = window.verbBrowser.onStateChanged(setBrowserState);
     const unsubPulse = window.verbBrowser.onPulseSnapshot(setPulseSnapshot);
     const unsubAssistantSnap = window.verbBrowser.onAssistantSnapshot(setAssistantSnapshot);
+    const unsubAutopilotSnap = window.verbBrowser.onAutopilotSnapshot(setAutopilotSnapshot);
     const unsubStream = window.verbBrowser.onAssistantStream((ev) => {
       if (ev.phase === 'delta' && ev.delta) {
         appendStreamDelta(ev.messageId, ev.delta);
@@ -56,8 +69,10 @@ export function App() {
     });
     const unsubFocus = window.verbBrowser.onUiFocus((target) => {
       if (target === 'palette') setCommandPaletteOpen(true);
-      if (target === 'intelligence-open') setSidebarOpen(true);
-      if (target === 'intelligence-toggle') toggleSidebar();
+      if (target === 'intelligence-open') setSidebarOpen(true, 'intelligence');
+      if (target === 'intelligence-toggle') toggleSidebar('intelligence');
+      if (target === 'autopilot-open') setSidebarOpen(true, 'autopilot');
+      if (target === 'autopilot-toggle') toggleSidebar('autopilot');
     });
     const unsubPanel = window.verbBrowser.onOpenPanel((panel) => {
       setActivePanel(panel);
@@ -72,6 +87,7 @@ export function App() {
       unsubState();
       unsubPulse();
       unsubAssistantSnap();
+      unsubAutopilotSnap();
       unsubStream();
       unsubFocus();
       unsubPanel();
@@ -81,6 +97,7 @@ export function App() {
     setBrowserState,
     setPulseSnapshot,
     setAssistantSnapshot,
+    setAutopilotSnapshot,
     appendStreamDelta,
     clearStreamDelta,
     setSidebarOpen,
@@ -102,6 +119,10 @@ export function App() {
   const showBookmarksBar = Boolean(
     browserState?.settings.showBookmarksBar && browserState.bookmarks.length > 0
   );
+  const agentActiveTask = autopilotSnapshot?.activeTask ?? null;
+  const agentRunning = Boolean(
+    agentActiveTask && !AGENT_TERMINAL_STATES.has(agentActiveTask.state)
+  );
 
   // Keep Chromium WebContentsView inset bounds aligned with React chrome layout.
   useEffect(() => {
@@ -118,6 +139,7 @@ export function App() {
       (showBookmarksBar ? 28 : 0) +
       (showRecovery ? 38 : 0) +
       (showFeedback ? 34 : 0) +
+      (agentRunning ? 28 : 0) +
       (showPerm ? 42 : 0) +
       (showFind ? 40 : 0) +
       (showSplitBar ? 30 : 0);
@@ -133,6 +155,7 @@ export function App() {
   }, [
     browserState,
     showBookmarksBar,
+    agentRunning,
     sidebarOpen,
     sidebarWidth,
     commandPaletteOpen,
@@ -145,7 +168,12 @@ export function App() {
       const mod = IS_MAC ? e.metaKey : e.ctrlKey;
       if (mod && e.shiftKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
-        toggleSidebar();
+        toggleSidebar('intelligence');
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        toggleSidebar('autopilot');
         return;
       }
       if (e.ctrlKey && e.key === 'Tab') {
@@ -228,12 +256,15 @@ export function App() {
           readerActive={Boolean(browserState.readerArticle?.available)}
           activeProfile={browserState.activeProfile}
           isPrivateWindow={browserState.isPrivateWindow}
-          intelligenceOpen={sidebarOpen}
+          intelligenceOpen={sidebarOpen && sidebarMode === 'intelligence'}
+          autopilotOpen={sidebarOpen && sidebarMode === 'autopilot'}
+          agentRunning={agentRunning}
           feedback={intentFeedback}
           onClearFeedback={() => setIntentFeedback(null)}
           onOpenPalette={() => setCommandPaletteOpen(true)}
           onOpenPanel={setActivePanel}
-          onToggleIntelligence={toggleSidebar}
+          onToggleIntelligence={() => toggleSidebar('intelligence')}
+          onToggleAutopilot={() => toggleSidebar('autopilot')}
         />
 
         {showBookmarksBar && (
@@ -299,6 +330,34 @@ export function App() {
           </div>
         )}
 
+        {agentRunning && agentActiveTask && (
+          <div
+            className="h-[28px] shrink-0 flex items-center justify-between px-3 border-b text-[11px] bg-[#A3E635]/10 text-[#A3E635]"
+            style={{ borderColor: 'var(--verb-border)' }}
+          >
+            <span className="font-mono truncate">
+              AUTOPILOT UNDER CONTROL • {agentActiveTask.state.toUpperCase()} • Step{' '}
+              {agentActiveTask.stepCount}/{agentActiveTask.maxSteps}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void window.verbBrowser.takeoverAutopilotManual(agentActiveTask.taskId)}
+                className="underline font-semibold"
+              >
+                Take Over
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.verbBrowser.cancelAutopilotTask(agentActiveTask.taskId)}
+                className="text-red-400 font-semibold"
+              >
+                Stop
+              </button>
+            </div>
+          </div>
+        )}
+
         {browserState.pendingPermission && (
           <PermissionBanner prompt={browserState.pendingPermission} />
         )}
@@ -341,7 +400,7 @@ export function App() {
         )}
       </div>
 
-      {!browserState.isFullscreen && (
+      {!browserState.isFullscreen && sidebarMode === 'intelligence' && (
         <IntelligenceSidebar
           open={sidebarOpen}
           width={sidebarWidth}
@@ -353,6 +412,19 @@ export function App() {
           onClose={() => setSidebarOpen(false)}
           onWidthChange={setSidebarWidth}
           onOpenPanel={setActivePanel}
+        />
+      )}
+
+      {!browserState.isFullscreen && sidebarMode === 'autopilot' && (
+        <AutopilotSidebar
+          open={sidebarOpen}
+          width={sidebarWidth}
+          snapshot={autopilotSnapshot}
+          tabs={browserState.tabs}
+          activeTabId={browserState.activeTabId}
+          onClose={() => setSidebarOpen(false)}
+          onWidthChange={setSidebarWidth}
+          onSwitchToIntelligence={() => setSidebarOpen(true, 'intelligence')}
         />
       )}
 

@@ -10,6 +10,12 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@verb/agent-engine':
+        specifier: workspace:*
+        version: link:../../packages/agent-engine
+      '@verb/agent-tools':
+        specifier: workspace:*
+        version: link:../../packages/agent-tools
       '@verb/ai-runtime':
         specifier: workspace:*
         version: link:../../packages/ai-runtime
@@ -34,6 +40,9 @@ importers:
       '@verb/model-manager':
         specifier: workspace:*
         version: link:../../packages/model-manager
+      '@verb/permission-engine':
+        specifier: workspace:*
+        version: link:../../packages/permission-engine
       '@verb/reader-engine':
         specifier: workspace:*
         version: link:../../packages/reader-engine
@@ -49,6 +58,9 @@ importers:
       '@verb/tab-manager':
         specifier: workspace:*
         version: link:../../packages/tab-manager
+      '@verb/task-verification':
+        specifier: workspace:*
+        version: link:../../packages/task-verification
       lucide-react:
         specifier: 0.511.0
         version: 0.511.0(react@19.1.0)
@@ -113,6 +125,77 @@ importers:
       electron:
         specifier: ^45.7.0
         version: 45.7.0
+
+  packages/agent-engine:
+    dependencies:
+      '@verb/agent-tools':
+        specifier: workspace:*
+        version: link:../agent-tools
+      '@verb/ai-runtime':
+        specifier: workspace:*
+        version: link:../ai-runtime
+      '@verb/context-engine':
+        specifier: workspace:*
+        version: link:../context-engine
+      '@verb/database':
+        specifier: workspace:*
+        version: link:../database
+      '@verb/permission-engine':
+        specifier: workspace:*
+        version: link:../permission-engine
+      '@verb/security':
+        specifier: workspace:*
+        version: link:../security
+      '@verb/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+      '@verb/task-verification':
+        specifier: workspace:*
+        version: link:../task-verification
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      vitest:
+        specifier: 3.2.4
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@22.15.21)(jiti@2.7.0)(lightningcss@1.30.1)
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+
+  packages/agent-tools:
+    dependencies:
+      '@verb/context-engine':
+        specifier: workspace:*
+        version: link:../context-engine
+      '@verb/intent-engine':
+        specifier: workspace:*
+        version: link:../intent-engine
+      '@verb/permission-engine':
+        specifier: workspace:*
+        version: link:../permission-engine
+      '@verb/security':
+        specifier: workspace:*
+        version: link:../security
+      '@verb/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      vitest:
+        specifier: 3.2.4
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@22.15.21)(jiti@2.7.0)(lightningcss@1.30.1)
 
   packages/ai-runtime:
     dependencies:
@@ -277,6 +360,28 @@ importers:
         specifier: 3.2.4
         version: 3.2.4(@types/debug@4.1.13)(@types/node@22.15.21)(jiti@2.7.0)(lightningcss@1.30.1)
 
+  packages/permission-engine:
+    dependencies:
+      '@verb/security':
+        specifier: workspace:*
+        version: link:../security
+      '@verb/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      vitest:
+        specifier: 3.2.4
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@22.15.21)(jiti@2.7.0)(lightningcss@1.30.1)
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+
   packages/reader-engine:
     dependencies:
       '@mozilla/readability':
@@ -362,6 +467,25 @@ importers:
       vitest:
         specifier: 3.2.4
         version: 3.2.4(@types/debug@4.1.13)(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.1)
+
+  packages/task-verification:
+    dependencies:
+      '@verb/context-engine':
+        specifier: workspace:*
+        version: link:../context-engine
+      '@verb/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      '@types/node':
+        specifier: 22.15.21
+        version: 22.15.21
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      vitest:
+        specifier: 3.2.4
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@22.15.21)(jiti@2.7.0)(lightningcss@1.30.1)
 
 packages:
 

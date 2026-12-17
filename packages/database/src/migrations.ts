@@ -343,6 +343,158 @@ export const MIGRATIONS: Migration[] = [
       DROP TABLE IF EXISTS conversations;
     `,
   },
+  {
+    version: 4,
+    name: '004_verb_autopilot',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        task_id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL,
+        workflow_kind TEXT NOT NULL DEFAULT 'general_task',
+        objective TEXT NOT NULL,
+        state TEXT NOT NULL,
+        step_count INTEGER NOT NULL DEFAULT 0,
+        max_steps INTEGER NOT NULL DEFAULT 12,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        current_tab_id TEXT,
+        current_url TEXT,
+        current_action_label TEXT,
+        status_message TEXT NOT NULL DEFAULT '',
+        result_summary TEXT,
+        extracted_items_json TEXT NOT NULL DEFAULT '[]',
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_task_scopes (
+        task_id TEXT PRIMARY KEY REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        envelope_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_plans (
+        plan_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL DEFAULT 1,
+        plan_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_actions (
+        action_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        step_number INTEGER NOT NULL,
+        tool_name TEXT NOT NULL,
+        args_redacted_json TEXT NOT NULL,
+        capability_id TEXT NOT NULL,
+        risk_class TEXT NOT NULL,
+        policy_decision TEXT NOT NULL,
+        policy_reason TEXT NOT NULL,
+        status TEXT NOT NULL,
+        tab_id TEXT,
+        origin TEXT,
+        navigation_epoch INTEGER,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        evidence_summary TEXT NOT NULL DEFAULT '',
+        executed_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_observations (
+        observation_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        tab_id TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        navigation_epoch INTEGER NOT NULL,
+        observation_gen INTEGER NOT NULL,
+        element_count INTEGER NOT NULL DEFAULT 0,
+        observed_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_approvals (
+        approval_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        action_type TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        destination_origin TEXT NOT NULL,
+        target_identity TEXT NOT NULL,
+        payload_preview TEXT NOT NULL,
+        payload_sha256 TEXT NOT NULL,
+        navigation_epoch INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        resolved_at INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_evidence (
+        receipt_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        final_status TEXT NOT NULL,
+        receipt_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_checkpoints (
+        checkpoint_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        state TEXT NOT NULL,
+        step_count INTEGER NOT NULL,
+        note TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_task_events (
+        event_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES agent_tasks(task_id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        state TEXT NOT NULL,
+        message TEXT NOT NULL,
+        timestamp INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_settings (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        autopilot_enabled INTEGER NOT NULL DEFAULT 1,
+        default_max_steps INTEGER NOT NULL DEFAULT 12,
+        default_max_duration_ms INTEGER NOT NULL DEFAULT 120000,
+        default_max_retries INTEGER NOT NULL DEFAULT 2,
+        require_plan_review_complex INTEGER NOT NULL DEFAULT 1,
+        retention_days INTEGER NOT NULL DEFAULT 30,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_agent_tasks_profile_updated ON agent_tasks(profile_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_agent_actions_task_step ON agent_actions(task_id, step_number ASC);
+      CREATE INDEX IF NOT EXISTS idx_agent_events_task_ts ON agent_task_events(task_id, timestamp ASC);
+    `,
+    downSql: `
+      DROP TABLE IF EXISTS agent_settings;
+      DROP TABLE IF EXISTS agent_task_events;
+      DROP TABLE IF EXISTS agent_checkpoints;
+      DROP TABLE IF EXISTS agent_evidence;
+      DROP TABLE IF EXISTS agent_approvals;
+      DROP TABLE IF EXISTS agent_observations;
+      DROP TABLE IF EXISTS agent_actions;
+      DROP TABLE IF EXISTS agent_plans;
+      DROP TABLE IF EXISTS agent_task_scopes;
+      DROP TABLE IF EXISTS agent_tasks;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): number[] {

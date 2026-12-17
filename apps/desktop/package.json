@@ -14,6 +14,8 @@
     "pack:dir": "electron-vite build && electron-builder --dir"
   },
   "dependencies": {
+    "@verb/agent-engine": "workspace:*",
+    "@verb/agent-tools": "workspace:*",
     "@verb/ai-runtime": "workspace:*",
     "@verb/browser-core": "workspace:*",
     "@verb/context-engine": "workspace:*",
@@ -22,11 +24,13 @@
     "@verb/intelligence": "workspace:*",
     "@verb/intent-engine": "workspace:*",
     "@verb/model-manager": "workspace:*",
+    "@verb/permission-engine": "workspace:*",
     "@verb/reader-engine": "workspace:*",
     "@verb/security": "workspace:*",
     "@verb/session-manager": "workspace:*",
     "@verb/shared-types": "workspace:*",
     "@verb/tab-manager": "workspace:*",
+    "@verb/task-verification": "workspace:*",
     "lucide-react": "0.511.0",
     "node-llama-cpp": "3.22.4",
     "zod": "3.25.76",

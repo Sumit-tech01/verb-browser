@@ -98,6 +98,7 @@ export interface BrowserHostCallbacks {
     selectedText: string,
     targetLanguage?: AssistantLanguage
   ) => void;
+  onTabNavigated?: (tabId: string, url: string) => void;
 }
 
 interface ViewRecord {
@@ -276,6 +277,7 @@ export class BrowserViewHost {
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
       });
+      this.callbacks.onTabNavigated?.(tabId, navUrl);
       this.callbacks.onStateChanged();
     });
 
@@ -606,6 +608,41 @@ export class BrowserViewHost {
     return typeof res === 'string' ? res.trim() : '';
   }
 
+  getWebContentsForTab(tabId: string) {
+    return this.views.get(tabId)?.view.webContents ?? null;
+  }
+
+  isTabVisibleInLayout(tabId: string): boolean {
+    if (this.win.isDestroyed() || this.win.isMinimized()) return false;
+    if (this.insets.modalOpen || this.readerActive) return false;
+    const rec = this.views.get(tabId);
+    if (!rec || !this.win.contentView.children.includes(rec.view)) return false;
+    const bounds = rec.view.getBounds();
+    return bounds.width >= 100 && bounds.height >= 100;
+  }
+
+  scrollTabByInput(
+    tabId: string,
+    direction: 'down' | 'up' | 'top' | 'bottom',
+    amountPx = 420
+  ): boolean {
+    const rec = this.views.get(tabId);
+    if (!rec || rec.view.webContents.isDestroyed()) return false;
+    const bounds = rec.view.getBounds();
+    const deltaMagnitude =
+      direction === 'top' || direction === 'bottom' ? 2400 : Math.max(50, Math.min(3000, amountPx));
+    const deltaY = direction === 'up' || direction === 'top' ? deltaMagnitude : -deltaMagnitude;
+    rec.view.webContents.sendInputEvent({
+      type: 'mouseWheel',
+      x: Math.max(40, Math.round(bounds.width / 2)),
+      y: Math.max(40, Math.round(bounds.height / 2)),
+      deltaX: 0,
+      deltaY,
+      canScroll: true,
+    });
+    return true;
+  }
+
   private isTabRenderableInView(tabId: string | null): boolean {
     if (!tabId) return false;
     const t = this.tabManager.getTab(tabId);
@@ -677,6 +714,7 @@ export function mapWebContentsShortcut(input: Input): string | null {
   if (key === 'd' && !input.shift) return 'bookmark_page';
   if (key === 'n' && input.shift) return 'open_private_window';
   if (key === 'i' && input.shift && !input.alt) return 'toggle_intelligence';
+  if (key === 'a' && input.shift && !input.alt) return 'toggle_autopilot';
   if (key === 'l' && input.shift && !input.alt) return 'lens_selection';
   if (key === '=' || key === '+') return 'zoom_in';
   if (key === '-') return 'zoom_out';

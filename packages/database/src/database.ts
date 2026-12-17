@@ -11,6 +11,16 @@ import {
   type AiPerformanceProfileConfig,
   type AiProviderId,
   type AiRuntimeSettings,
+  type AgentActionLog,
+  type AgentApprovalRequest,
+  type AgentAuthorizationEnvelope,
+  type AgentExtractedDataItem,
+  type AgentPageObservation,
+  type AgentPlan,
+  type AgentProofReceipt,
+  type AgentSettings,
+  type AgentTaskEvent,
+  type AgentTaskRecord,
   type AssistantLanguage,
   type AssistantPreferences,
   type BookmarkFolder,
@@ -1946,6 +1956,501 @@ export class VerbDatabase {
       this.db
         .prepare('DELETE FROM conversation_sources WHERE profile_id = ? AND id = ?')
         .run(profileId, sourceId).changes > 0
+    );
+  }
+
+  // ==================== PHASE 5: VERB AUTOPILOT PERSISTENCE ====================
+
+  getAgentSettings(profileId: string): AgentSettings {
+    const row = this.db
+      .prepare('SELECT * FROM agent_settings WHERE profile_id = ?')
+      .get(profileId) as
+      | {
+          profile_id: string;
+          autopilot_enabled: number;
+          default_max_steps: number;
+          default_max_duration_ms: number;
+          default_max_retries: number;
+          require_plan_review_complex: number;
+          retention_days: number;
+          updated_at: number;
+        }
+      | undefined;
+
+    if (!row) {
+      return {
+        profileId,
+        autopilotEnabled: true,
+        defaultMaxSteps: 12,
+        defaultMaxDurationMs: 120_000,
+        defaultMaxRetries: 2,
+        requirePlanReviewForComplex: true,
+        retentionDays: 30,
+        updatedAt: Date.now(),
+      };
+    }
+
+    return {
+      profileId: row.profile_id,
+      autopilotEnabled: Boolean(row.autopilot_enabled),
+      defaultMaxSteps: row.default_max_steps,
+      defaultMaxDurationMs: row.default_max_duration_ms,
+      defaultMaxRetries: row.default_max_retries,
+      requirePlanReviewForComplex: Boolean(row.require_plan_review_complex),
+      retentionDays: row.retention_days,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  updateAgentSettings(
+    profileId: string,
+    patch: Partial<Omit<AgentSettings, 'profileId' | 'updatedAt'>>
+  ): AgentSettings {
+    const cur = this.getAgentSettings(profileId);
+    const next: AgentSettings = {
+      ...cur,
+      ...patch,
+      profileId,
+      updatedAt: Date.now(),
+    };
+    this.db
+      .prepare(
+        `INSERT INTO agent_settings (
+           profile_id, autopilot_enabled, default_max_steps, default_max_duration_ms,
+           default_max_retries, require_plan_review_complex, retention_days, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(profile_id) DO UPDATE SET
+           autopilot_enabled = excluded.autopilot_enabled,
+           default_max_steps = excluded.default_max_steps,
+           default_max_duration_ms = excluded.default_max_duration_ms,
+           default_max_retries = excluded.default_max_retries,
+           require_plan_review_complex = excluded.require_plan_review_complex,
+           retention_days = excluded.retention_days,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        profileId,
+        next.autopilotEnabled ? 1 : 0,
+        next.defaultMaxSteps,
+        next.defaultMaxDurationMs,
+        next.defaultMaxRetries,
+        next.requirePlanReviewForComplex ? 1 : 0,
+        next.retentionDays,
+        next.updatedAt
+      );
+    return next;
+  }
+
+  upsertAgentTask(task: AgentTaskRecord, envelope?: AgentAuthorizationEnvelope): void {
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO agent_tasks (
+             task_id, profile_id, workspace_id, workflow_kind, objective, state,
+             step_count, max_steps, retry_count, current_tab_id, current_url,
+             current_action_label, status_message, result_summary, extracted_items_json,
+             error, created_at, started_at, ended_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(task_id) DO UPDATE SET
+             objective = excluded.objective,
+             state = excluded.state,
+             step_count = excluded.step_count,
+             max_steps = excluded.max_steps,
+             retry_count = excluded.retry_count,
+             current_tab_id = excluded.current_tab_id,
+             current_url = excluded.current_url,
+             current_action_label = excluded.current_action_label,
+             status_message = excluded.status_message,
+             result_summary = excluded.result_summary,
+             extracted_items_json = excluded.extracted_items_json,
+             error = excluded.error,
+             started_at = excluded.started_at,
+             ended_at = excluded.ended_at,
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          task.taskId,
+          task.profileId,
+          task.workspaceId,
+          task.workflowKind,
+          task.objective,
+          task.state,
+          task.stepCount,
+          task.maxSteps,
+          task.retryCount,
+          task.currentTabId,
+          task.currentUrl,
+          task.currentActionLabel,
+          task.statusMessage,
+          task.resultSummary,
+          JSON.stringify(task.extractedItems),
+          task.error,
+          task.createdAt,
+          task.startedAt,
+          task.endedAt,
+          task.updatedAt
+        );
+
+      if (envelope) {
+        this.db
+          .prepare(
+            `INSERT INTO agent_task_scopes (task_id, profile_id, envelope_json, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(task_id) DO UPDATE SET
+               envelope_json = excluded.envelope_json,
+               updated_at = excluded.updated_at`
+          )
+          .run(task.taskId, task.profileId, JSON.stringify(envelope), Date.now());
+      }
+    });
+  }
+
+  listAgentTasks(profileId: string, limit = 50): AgentTaskRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM agent_tasks WHERE profile_id = ? ORDER BY updated_at DESC LIMIT ?')
+      .all(profileId, Math.max(1, Math.min(200, limit))) as Array<{
+      task_id: string;
+      profile_id: string;
+      workspace_id: string;
+      workflow_kind: AgentTaskRecord['workflowKind'];
+      objective: string;
+      state: AgentTaskRecord['state'];
+      step_count: number;
+      max_steps: number;
+      retry_count: number;
+      current_tab_id: string | null;
+      current_url: string | null;
+      current_action_label: string | null;
+      status_message: string;
+      result_summary: string | null;
+      extracted_items_json: string;
+      error: string | null;
+      created_at: number;
+      started_at: number | null;
+      ended_at: number | null;
+      updated_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      taskId: r.task_id,
+      profileId: r.profile_id,
+      workspaceId: r.workspace_id,
+      workflowKind: r.workflow_kind,
+      objective: r.objective,
+      state: r.state,
+      stepCount: r.step_count,
+      maxSteps: r.max_steps,
+      retryCount: r.retry_count,
+      currentTabId: r.current_tab_id,
+      currentUrl: r.current_url,
+      currentActionLabel: r.current_action_label,
+      statusMessage: r.status_message,
+      resultSummary: r.result_summary,
+      extractedItems: safeParseJson<AgentExtractedDataItem[]>(r.extracted_items_json, []),
+      error: r.error,
+      createdAt: r.created_at,
+      startedAt: r.started_at,
+      endedAt: r.ended_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  getAgentEnvelope(profileId: string, taskId: string): AgentAuthorizationEnvelope | null {
+    const row = this.db
+      .prepare('SELECT envelope_json FROM agent_task_scopes WHERE profile_id = ? AND task_id = ?')
+      .get(profileId, taskId) as { envelope_json: string } | undefined;
+    return row ? safeParseJson<AgentAuthorizationEnvelope | null>(row.envelope_json, null) : null;
+  }
+
+  saveAgentPlan(profileId: string, taskId: string, plan: AgentPlan): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_plans (plan_id, task_id, profile_id, revision, plan_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(plan_id) DO UPDATE SET
+           revision = excluded.revision,
+           plan_json = excluded.plan_json`
+      )
+      .run(plan.planId, taskId, profileId, plan.revision, JSON.stringify(plan), plan.createdAt);
+  }
+
+  getLatestAgentPlan(profileId: string, taskId: string): AgentPlan | null {
+    const row = this.db
+      .prepare(
+        'SELECT plan_json FROM agent_plans WHERE profile_id = ? AND task_id = ? ORDER BY created_at DESC, revision DESC LIMIT 1'
+      )
+      .get(profileId, taskId) as { plan_json: string } | undefined;
+    return row ? safeParseJson<AgentPlan | null>(row.plan_json, null) : null;
+  }
+
+  insertAgentAction(profileId: string, action: AgentActionLog): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_actions (
+           action_id, task_id, profile_id, step_number, tool_name, args_redacted_json,
+           capability_id, risk_class, policy_decision, policy_reason, status, tab_id,
+           origin, navigation_epoch, duration_ms, error, evidence_summary, executed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(action_id) DO NOTHING`
+      )
+      .run(
+        action.actionId,
+        action.taskId,
+        profileId,
+        action.stepNumber,
+        action.toolName,
+        action.argsRedactedJson,
+        action.capabilityId,
+        action.riskClass,
+        action.policyDecision,
+        action.policyReason,
+        action.status,
+        action.tabId,
+        action.origin,
+        action.navigationEpoch,
+        action.durationMs,
+        action.error,
+        action.evidenceSummary,
+        action.executedAt
+      );
+  }
+
+  listAgentActions(profileId: string, taskId: string): AgentActionLog[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM agent_actions WHERE profile_id = ? AND task_id = ? ORDER BY step_number ASC, executed_at ASC'
+      )
+      .all(profileId, taskId) as Array<{
+      action_id: string;
+      task_id: string;
+      step_number: number;
+      tool_name: AgentActionLog['toolName'];
+      args_redacted_json: string;
+      capability_id: string;
+      risk_class: AgentActionLog['riskClass'];
+      policy_decision: AgentActionLog['policyDecision'];
+      policy_reason: string;
+      status: AgentActionLog['status'];
+      tab_id: string | null;
+      origin: string | null;
+      navigation_epoch: number | null;
+      duration_ms: number;
+      error: string | null;
+      evidence_summary: string;
+      executed_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      actionId: r.action_id,
+      taskId: r.task_id,
+      stepNumber: r.step_number,
+      toolName: r.tool_name,
+      argsRedactedJson: r.args_redacted_json,
+      capabilityId: r.capability_id,
+      riskClass: r.risk_class,
+      policyDecision: r.policy_decision,
+      policyReason: r.policy_reason,
+      status: r.status,
+      tabId: r.tab_id,
+      origin: r.origin,
+      navigationEpoch: r.navigation_epoch,
+      durationMs: r.duration_ms,
+      error: r.error,
+      evidenceSummary: r.evidence_summary,
+      executedAt: r.executed_at,
+    }));
+  }
+
+  insertAgentObservationSummary(
+    profileId: string,
+    taskId: string,
+    obs: AgentPageObservation
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_observations (
+           observation_id, task_id, profile_id, tab_id, origin, url, title,
+           navigation_epoch, observation_gen, element_count, observed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(observation_id) DO NOTHING`
+      )
+      .run(
+        obs.observationId,
+        taskId,
+        profileId,
+        obs.tabId,
+        obs.origin,
+        obs.url,
+        obs.title,
+        obs.navigationEpoch,
+        obs.observationGen,
+        obs.elements.length,
+        obs.observedAt
+      );
+  }
+
+  upsertAgentApproval(profileId: string, approval: AgentApprovalRequest): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_approvals (
+           approval_id, task_id, profile_id, action_type, tool_name, destination_origin,
+           target_identity, payload_preview, payload_sha256, navigation_epoch, reason,
+           status, created_at, expires_at, resolved_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(approval_id) DO UPDATE SET
+           status = excluded.status,
+           resolved_at = excluded.resolved_at`
+      )
+      .run(
+        approval.approvalId,
+        approval.taskId,
+        profileId,
+        approval.actionType,
+        approval.toolName,
+        approval.destinationOrigin,
+        approval.targetIdentity,
+        approval.payloadPreview,
+        approval.payloadSha256,
+        approval.navigationEpoch,
+        approval.reason,
+        approval.status,
+        approval.createdAt,
+        approval.expiresAt,
+        approval.resolvedAt
+      );
+  }
+
+  listAgentApprovals(profileId: string, taskId: string): AgentApprovalRequest[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM agent_approvals WHERE profile_id = ? AND task_id = ? ORDER BY created_at ASC'
+      )
+      .all(profileId, taskId) as Array<{
+      approval_id: string;
+      task_id: string;
+      action_type: string;
+      tool_name: AgentApprovalRequest['toolName'];
+      destination_origin: string;
+      target_identity: string;
+      payload_preview: string;
+      payload_sha256: string;
+      navigation_epoch: number;
+      reason: string;
+      status: AgentApprovalRequest['status'];
+      created_at: number;
+      expires_at: number;
+      resolved_at: number | null;
+    }>;
+
+    return rows.map((r) => ({
+      approvalId: r.approval_id,
+      taskId: r.task_id,
+      actionType: r.action_type,
+      toolName: r.tool_name,
+      destinationOrigin: r.destination_origin,
+      targetIdentity: r.target_identity,
+      payloadPreview: r.payload_preview,
+      payloadSha256: r.payload_sha256,
+      navigationEpoch: r.navigation_epoch,
+      reason: r.reason,
+      status: r.status,
+      singleUse: true,
+      createdAt: r.created_at,
+      expiresAt: r.expires_at,
+      resolvedAt: r.resolved_at,
+    }));
+  }
+
+  insertAgentEvidence(profileId: string, receipt: AgentProofReceipt): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_evidence (receipt_id, task_id, profile_id, final_status, receipt_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(receipt_id) DO NOTHING`
+      )
+      .run(
+        receipt.receiptId,
+        receipt.taskId,
+        profileId,
+        receipt.finalStatus,
+        JSON.stringify(receipt),
+        Date.now()
+      );
+  }
+
+  getLatestAgentEvidence(profileId: string, taskId: string): AgentProofReceipt | null {
+    const row = this.db
+      .prepare(
+        'SELECT receipt_json FROM agent_evidence WHERE profile_id = ? AND task_id = ? ORDER BY created_at DESC LIMIT 1'
+      )
+      .get(profileId, taskId) as { receipt_json: string } | undefined;
+    return row ? safeParseJson<AgentProofReceipt | null>(row.receipt_json, null) : null;
+  }
+
+  insertAgentCheckpoint(
+    profileId: string,
+    taskId: string,
+    state: AgentTaskRecord['state'],
+    stepCount: number,
+    note: string
+  ): void {
+    this.db
+      .prepare(
+        'INSERT INTO agent_checkpoints (checkpoint_id, task_id, profile_id, state, step_count, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(`chk-${crypto.randomUUID().slice(0, 8)}`, taskId, profileId, state, stepCount, note, Date.now());
+  }
+
+  insertAgentTaskEvent(profileId: string, ev: AgentTaskEvent): void {
+    this.db
+      .prepare(
+        'INSERT INTO agent_task_events (event_id, task_id, profile_id, state, message, timestamp) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(ev.eventId, ev.taskId, profileId, ev.state, ev.message, ev.timestamp);
+  }
+
+  listAgentTaskEvents(profileId: string, taskId: string): AgentTaskEvent[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM agent_task_events WHERE profile_id = ? AND task_id = ? ORDER BY timestamp ASC'
+      )
+      .all(profileId, taskId) as Array<{
+      event_id: string;
+      task_id: string;
+      state: AgentTaskEvent['state'];
+      message: string;
+      timestamp: number;
+    }>;
+    return rows.map((r) => ({
+      eventId: r.event_id,
+      taskId: r.task_id,
+      state: r.state,
+      message: r.message,
+      timestamp: r.timestamp,
+    }));
+  }
+
+  deleteAgentTask(profileId: string, taskId: string): boolean {
+    return (
+      this.db
+        .prepare('DELETE FROM agent_tasks WHERE profile_id = ? AND task_id = ?')
+        .run(profileId, taskId).changes > 0
+    );
+  }
+
+  clearAgentTasks(profileId: string): number {
+    return Number(
+      this.db.prepare('DELETE FROM agent_tasks WHERE profile_id = ?').run(profileId).changes
+    );
+  }
+
+  purgeExpiredAgentTasks(profileId: string, retentionDays: number): number {
+    if (retentionDays <= 0) return 0;
+    const cutoff = Date.now() - retentionDays * 86_400_000;
+    return Number(
+      this.db
+        .prepare('DELETE FROM agent_tasks WHERE profile_id = ? AND updated_at < ?')
+        .run(profileId, cutoff).changes
     );
   }
 }

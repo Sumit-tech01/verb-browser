@@ -1,12 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ActivePanelId,
+  AgentSettings,
+  AgentSnapshot,
+  AgentVerificationPredicate,
   AiOperatingMode,
   AiProviderId,
   AssistantLanguage,
   AssistantPreferences,
   AssistantSnapshot,
   AssistantStreamEvent,
+  AutopilotWorkflowKind,
   BookmarkImportPreview,
   BookmarkItem,
   BookmarkFolder,
@@ -279,6 +283,50 @@ export interface VerbBrowserAPI {
     targetLanguage?: AssistantLanguage;
   }) => Promise<ConversationMessageRecord>;
 
+  // Phase 5: Verb Autopilot
+  getAutopilotSnapshot: () => Promise<AgentSnapshot>;
+  updateAutopilotSettings: (
+    patch: Partial<Omit<AgentSettings, 'profileId' | 'updatedAt'>>
+  ) => Promise<AgentSnapshot>;
+  startAutopilotTask: (input: {
+    objective: string;
+    permittedOrigins?: string[];
+    maxSteps?: number;
+    maxDurationMs?: number;
+    maxRetries?: number;
+    requirePlanReview?: boolean;
+    workflowKind?: AutopilotWorkflowKind;
+    tabIds?: string[];
+    verificationPredicates?: AgentVerificationPredicate[];
+  }) => Promise<AgentSnapshot>;
+  reviewAutopilotPlan: (decision: {
+    taskId: string;
+    approve: boolean;
+    revisedObjective?: string;
+    revisedSteps?: string[];
+    additionalOrigins?: string[];
+  }) => Promise<AgentSnapshot>;
+  resolveAutopilotApproval: (input: {
+    taskId: string;
+    approvalId: string;
+    approve: boolean;
+  }) => Promise<AgentSnapshot>;
+  pauseAutopilotTask: (taskId: string) => Promise<AgentSnapshot>;
+  resumeAutopilotTask: (taskId: string) => Promise<AgentSnapshot>;
+  cancelAutopilotTask: (taskId: string) => Promise<AgentSnapshot>;
+  takeoverAutopilotManual: (taskId: string) => Promise<AgentSnapshot>;
+  updateAutopilotObjective: (input: {
+    taskId: string;
+    objective: string;
+    additionalOrigins?: string[];
+  }) => Promise<AgentSnapshot>;
+  exportAutopilotReceipt: (
+    taskId: string,
+    format: 'json' | 'markdown'
+  ) => Promise<{ saved: boolean; path?: string }>;
+  deleteAutopilotTask: (taskId: string) => Promise<AgentSnapshot>;
+  clearAutopilotHistory: () => Promise<AgentSnapshot>;
+
   // Events
   onStateChanged: (cb: (state: BrowserWindowState) => void) => () => void;
   onUiFocus: (
@@ -289,12 +337,15 @@ export interface VerbBrowserAPI {
         | 'palette'
         | 'intelligence-open'
         | 'intelligence-toggle'
+        | 'autopilot-open'
+        | 'autopilot-toggle'
     ) => void
   ) => () => void;
   onOpenPanel: (cb: (panel: ActivePanelId) => void) => () => void;
   onPulseSnapshot: (cb: (snapshot: VerbPulseSnapshot) => void) => () => void;
   onAssistantSnapshot: (cb: (snapshot: AssistantSnapshot) => void) => () => void;
   onAssistantStream: (cb: (event: AssistantStreamEvent) => void) => () => void;
+  onAutopilotSnapshot: (cb: (snapshot: AgentSnapshot) => void) => () => void;
   onDiagnosticChunk: (
     cb: (chunk: {
       requestId: string;
@@ -437,6 +488,21 @@ const api: VerbBrowserAPI = {
   refreshAssistantSources: () => ipcRenderer.invoke('verb:intelligence:source-refresh'),
   invokeVerbLens: (input) => ipcRenderer.invoke('verb:intelligence:lens', input),
 
+  getAutopilotSnapshot: () => ipcRenderer.invoke('verb:autopilot:snapshot'),
+  updateAutopilotSettings: (patch) => ipcRenderer.invoke('verb:autopilot:settings-update', patch),
+  startAutopilotTask: (input) => ipcRenderer.invoke('verb:autopilot:start', input),
+  reviewAutopilotPlan: (decision) => ipcRenderer.invoke('verb:autopilot:plan-review', decision),
+  resolveAutopilotApproval: (input) => ipcRenderer.invoke('verb:autopilot:approval', input),
+  pauseAutopilotTask: (taskId) => ipcRenderer.invoke('verb:autopilot:pause', { taskId }),
+  resumeAutopilotTask: (taskId) => ipcRenderer.invoke('verb:autopilot:resume', { taskId }),
+  cancelAutopilotTask: (taskId) => ipcRenderer.invoke('verb:autopilot:cancel', { taskId }),
+  takeoverAutopilotManual: (taskId) => ipcRenderer.invoke('verb:autopilot:takeover', { taskId }),
+  updateAutopilotObjective: (input) => ipcRenderer.invoke('verb:autopilot:update-objective', input),
+  exportAutopilotReceipt: (taskId, format) =>
+    ipcRenderer.invoke('verb:autopilot:export-receipt', { taskId, format }),
+  deleteAutopilotTask: (taskId) => ipcRenderer.invoke('verb:autopilot:delete-task', { taskId }),
+  clearAutopilotHistory: () => ipcRenderer.invoke('verb:autopilot:clear-history'),
+
   onStateChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, state: BrowserWindowState) => cb(state);
     ipcRenderer.on('verb:state', listener);
@@ -451,6 +517,8 @@ const api: VerbBrowserAPI = {
         | 'palette'
         | 'intelligence-open'
         | 'intelligence-toggle'
+        | 'autopilot-open'
+        | 'autopilot-toggle'
     ) => cb(target);
     ipcRenderer.on('verb:ui-focus', listener);
     return () => ipcRenderer.removeListener('verb:ui-focus', listener);
@@ -474,6 +542,11 @@ const api: VerbBrowserAPI = {
     const listener = (_e: Electron.IpcRendererEvent, ev: AssistantStreamEvent) => cb(ev);
     ipcRenderer.on('verb:intelligence:stream', listener);
     return () => ipcRenderer.removeListener('verb:intelligence:stream', listener);
+  },
+  onAutopilotSnapshot: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, snap: AgentSnapshot) => cb(snap);
+    ipcRenderer.on('verb:autopilot:snapshot', listener);
+    return () => ipcRenderer.removeListener('verb:autopilot:snapshot', listener);
   },
   onDiagnosticChunk: (cb) => {
     const listener = (

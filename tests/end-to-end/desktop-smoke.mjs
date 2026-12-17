@@ -226,12 +226,12 @@ async function run() {
       ),
     };
 
-    // Unsupported autonomous Act request must not silently execute unrelated search
-    await intentInput.fill('Submit this job application');
+    // Disallowed protocol/unsafe request must not silently execute unrelated search
+    await intentInput.fill('file:///etc/passwd');
     await intentInput.press('Enter');
     await page.waitForTimeout(300);
     const aiNoticeVisible = await page
-      .locator('text=Autonomous website actions')
+      .locator('text=Blocked protocol "file:"')
       .isVisible();
     report.checks.unsupportedAiGuard = { passed: aiNoticeVisible };
 

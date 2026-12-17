@@ -15,7 +15,7 @@ describe('@verb/database', () => {
       const vdb = new VerbDatabase(dbPath);
       const res = vdb.init();
       expect(res.integrityOk).toBe(true);
-      expect(res.appliedMigrations).toEqual([1, 2, 3]);
+      expect(res.appliedMigrations).toEqual([1, 2, 3, 4]);
 
       const tables = vdb.db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -46,6 +46,16 @@ describe('@verb/database', () => {
         'conversation_sources',
         'conversation_preferences',
         'assistant_settings',
+        'agent_tasks',
+        'agent_task_scopes',
+        'agent_plans',
+        'agent_actions',
+        'agent_observations',
+        'agent_approvals',
+        'agent_evidence',
+        'agent_checkpoints',
+        'agent_task_events',
+        'agent_settings',
       ]) {
         expect(names).toContain(expected);
       }
@@ -53,9 +63,9 @@ describe('@verb/database', () => {
       vdb.backupTo(backupPath);
       expect(fs.existsSync(backupPath)).toBe(true);
 
-      // Test Phase 4 v3 rollback & re-apply cleanly while preserving v1+v2 tables
-      expect(rollbackLastMigration(vdb.db)).toBe(3);
-      expect(runMigrations(vdb.db)).toEqual([3]);
+      // Test Phase 5 v4 rollback & re-apply cleanly while preserving v1-v3 tables
+      expect(rollbackLastMigration(vdb.db)).toBe(4);
+      expect(runMigrations(vdb.db)).toEqual([4]);
 
       // Simulate upgrading a Phase 2 v1-only database without data loss
       const upgradePath = path.join(tmpDir, 'phase2-upgrade.sqlite');
@@ -71,10 +81,11 @@ describe('@verb/database', () => {
 
       const upgraded = new VerbDatabase(upgradePath);
       const upRes = upgraded.init();
-      expect(upRes.appliedMigrations).toEqual([2, 3]);
+      expect(upRes.appliedMigrations).toEqual([2, 3, 4]);
       expect(upgraded.listBookmarks('prof-p2')).toHaveLength(1);
       expect(upgraded.listAiPerformanceProfiles()).toHaveLength(3);
       expect(upgraded.listConversations('prof-p2')).toEqual([]);
+      expect(upgraded.listAgentTasks('prof-p2')).toEqual([]);
       upgraded.close();
 
       vdb.close();

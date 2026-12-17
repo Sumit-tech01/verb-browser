@@ -44,6 +44,7 @@ describe('@verb/intent-engine Tier 1', () => {
       ['Open privacy settings', 'open_privacy_settings'],
       ['Open verb pulse', 'open_pulse'],
       ['Open Verb Intelligence', 'toggle_intelligence'],
+      ['Open Verb Autopilot', 'toggle_autopilot'],
     ];
 
     for (const [input, expectedCmd, expectedTarget] of cases) {
@@ -76,7 +77,7 @@ describe('@verb/intent-engine Tier 1', () => {
     }
   });
 
-  it('differentiates Ask prompts and blocks Act prompts cleanly until Phase 5', () => {
+  it('differentiates Ask prompts and routes Act prompts cleanly to Autopilot', () => {
     const askPage = classifyIntent('Explain this page');
     expect(askPage.kind).toBe('ask');
     if (askPage.kind === 'ask') {
@@ -92,7 +93,16 @@ describe('@verb/intent-engine Tier 1', () => {
     }
 
     const actReq = classifyIntent('Submit this application');
-    expect(actReq.kind).toBe('act_unavailable');
+    expect(actReq.kind).toBe('act');
+    if (actReq.kind === 'act') {
+      expect(actReq.suggestedWorkflow).toBe('form_preparation');
+    }
+
+    const docAct = classifyIntent('Find three official tutorials about AI agents');
+    expect(docAct.kind).toBe('act');
+    if (docAct.kind === 'act') {
+      expect(docAct.suggestedWorkflow).toBe('documentation_research');
+    }
 
     const forcedAsk = classifyIntent('TypeScript vs Rust', 'duckduckgo', 'ask');
     expect(forcedAsk.kind).toBe('ask');

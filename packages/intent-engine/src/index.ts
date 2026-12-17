@@ -1,5 +1,6 @@
 import { normalizeExplicitUrlCandidate } from '@verb/security';
 import type {
+  AutopilotWorkflowKind,
   DeterministicCommandType,
   IntelligenceTaskMode,
   IntentResult,
@@ -122,6 +123,11 @@ const COMMAND_PATTERNS: Array<{ pattern: RegExp; command: DeterministicCommandTy
     command: 'toggle_intelligence',
     label: 'Toggle Verb Intelligence',
   },
+  {
+    pattern: /^(?:open\s+|show\s+|toggle\s+)?(?:verb\s+)?(?:autopilot|agent\s+panel)$/i,
+    command: 'toggle_autopilot',
+    label: 'Toggle Verb Autopilot',
+  },
 ];
 
 const NAMED_WORKSPACE_SWITCH_RE =
@@ -134,8 +140,18 @@ const NAMED_PROFILE_SWITCH_RE =
 const ASK_INTENT_PREFIX =
   /^(?:summarize|explain|simplify|translate|compare|analyze|analyse|extract|draft|write\s+(?:an?|my)|generate\s+(?:notes|questions|flashcards|quiz|a\s+summary)|create\s+(?:notes|flashcards|questions)|what\s+does\s+(?:this|the)\s+(?:page|article)|ask\s+ai|@ai\s+|\/ai\s+)/i;
 
-const ACT_UNAVAILABLE_PREFIX =
-  /^(?:submit|apply\s+to|find\s+(?:me\s+)?suitable\s+internships|book|buy|order|purchase|send\s+(?:an?\s+)?email|post\s+on|fill\s+out|automate|click\s+on|log\s+in\s+to)\b/i;
+const ACT_TASK_PREFIX =
+  /^(?:submit|apply\s+to|find\s+(?:me\s+)?(?:\d+\s+|suitable\s+|three\s+)?(?:[a-z]+\s+){0,2}(?:tutorials|internships|jobs|courses|articles|results|documentation)|research\s+.+?\s+across|compare\s+.+?\s+using\s+(?:the\s+)?(?:available\s+)?website|open\s+(?:the\s+)?relevant\s+documentation|extract\s+information\s+from|prepare\s+(?:this\s+|the\s+)?form|fill\s+out|automate|click\s+on|book|buy|order|purchase|send\s+(?:an?\s+)?email|post\s+on)\b/i;
+
+function inferActWorkflow(input: string): AutopilotWorkflowKind {
+  const lower = input.toLowerCase();
+  if (/documentation|tutorial|install/i.test(lower)) return 'documentation_research';
+  if (/form|fill|prepare|submit|apply/i.test(lower)) return 'form_preparation';
+  if (/internship|job|career/i.test(lower)) return 'internship_discovery';
+  if (/product|price|laptop|compare/i.test(lower)) return 'product_comparison';
+  if (/click|step|dynamic|navigate/i.test(lower)) return 'dynamic_interaction';
+  return 'general_task';
+}
 
 function inferAskTaskDetails(input: string): {
   prompt: string;
@@ -222,13 +238,14 @@ export function classifyIntent(
 
   // Explicit mode overrides bypass ambiguous heuristics cleanly (except scheme safety).
   if (explicitMode === 'act') {
+    const cleaned = trimmed.replace(/^(?:@act|\/act)\s*/i, '').trim() || trimmed;
     return {
-      kind: 'act_unavailable',
+      kind: 'act',
       mode: 'act',
       rawInput,
-      reason:
-        'Act mode (autonomous clicking/form submission) arrives in Phase 5 (Verb Autopilot). Phase 4 enables Navigate, Search, and read-only Ask.',
-      label: 'Act unavailable (Phase 5)',
+      objective: cleaned,
+      suggestedWorkflow: inferActWorkflow(cleaned),
+      label: `Act (Autopilot): ${cleaned.slice(0, 48)}`,
     };
   }
 
@@ -383,15 +400,15 @@ export function classifyIntent(
     };
   }
 
-  // 6. Autonomous Act prompts (blocked safely until Phase 5; NEVER converted to search)
-  if (ACT_UNAVAILABLE_PREFIX.test(trimmed)) {
+  // 6. Autonomous Act prompts -> Verb Autopilot (enforced by Verb Guard + human approvals)
+  if (ACT_TASK_PREFIX.test(trimmed)) {
     return {
-      kind: 'act_unavailable',
+      kind: 'act',
       mode: 'act',
       rawInput,
-      reason:
-        'Autonomous website actions (Act mode) arrive in Phase 5 (Verb Autopilot). Phase 4 supports Navigate, Search, and read-only Ask.',
-      label: 'Act unavailable (Phase 5)',
+      objective: trimmed,
+      suggestedWorkflow: inferActWorkflow(trimmed),
+      label: `Act (Autopilot): ${trimmed.slice(0, 48)}`,
     };
   }
 

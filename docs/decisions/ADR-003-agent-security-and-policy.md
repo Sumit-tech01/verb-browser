@@ -1,7 +1,7 @@
 # ADR-003: Agent Security & Policy Architecture (CaMeL-Inspired `Verb Guard`)
 
-- **Status:** Accepted (Phase 0 Baseline)
-- **Date:** 2026-12-16
+- **Status:** Accepted (Phase 0 Baseline; Implemented in Phase 5 Packages `@verb/permission-engine`, `@verb/agent-tools`, `@verb/task-verification`, `@verb/agent-engine`)
+- **Date:** 2026-12-17
 
 ## Context
 Browser agents reading untrusted webpages inside authenticated browser sessions are vulnerable to indirect prompt injection (OWASP LLM01), stale-element clicks, and accidental submission of sensitive data.

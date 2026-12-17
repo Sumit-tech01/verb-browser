@@ -55,6 +55,11 @@ export interface WindowControllerOptions {
     targetLanguage?: AssistantLanguage
   ) => Promise<void>;
   onPrivateWindowDisposed?: (profileId: string) => void;
+  onActIntent?: (
+    ctrl: BrowserWindowController,
+    intent: Extract<IntentResult, { kind: 'act' }>
+  ) => Promise<void>;
+  onTabNavigated?: (ctrl: BrowserWindowController, tabId: string, url: string) => void;
 }
 
 export class BrowserWindowController {
@@ -214,6 +219,9 @@ export class BrowserWindowController {
           return;
         }
         void this.opts.onLensInvoke?.(this, tabId, action, selectedText, targetLanguage);
+      },
+      onTabNavigated: (tabId, url) => {
+        this.opts.onTabNavigated?.(this, tabId, url);
       },
     });
 
@@ -958,6 +966,19 @@ export class BrowserWindowController {
       return { kind: 'ask', message: 'Sent to Verb Intelligence', openSidebar: true };
     }
 
+    if (result.kind === 'act') {
+      if (this.isPrivateWindow) {
+        return {
+          kind: 'act_unavailable',
+          message: 'Verb Autopilot is disabled in Private Windows to protect session boundaries.',
+        };
+      }
+      if (this.opts.onActIntent) {
+        await this.opts.onActIntent(this, result);
+      }
+      return { kind: 'act', message: 'Started in Verb Autopilot', openSidebar: true };
+    }
+
     if (result.kind === 'act_unavailable') {
       return { kind: 'act_unavailable', message: result.reason };
     }
@@ -1154,6 +1175,9 @@ export class BrowserWindowController {
       case 'toggle_intelligence':
         this.win.webContents.send('verb:ui-focus', 'intelligence-toggle');
         return { kind: 'command', message: 'Toggled Verb Intelligence' };
+      case 'toggle_autopilot':
+        this.win.webContents.send('verb:ui-focus', 'autopilot-toggle');
+        return { kind: 'command', message: 'Toggled Verb Autopilot' };
     }
     return { kind: 'command' };
   }
@@ -1169,6 +1193,10 @@ export class BrowserWindowController {
     }
     if (shortcut === 'toggle_intelligence') {
       this.win.webContents.send('verb:ui-focus', 'intelligence-toggle');
+      return;
+    }
+    if (shortcut === 'toggle_autopilot') {
+      this.win.webContents.send('verb:ui-focus', 'autopilot-toggle');
       return;
     }
     if (shortcut === 'lens_selection') {
@@ -1290,6 +1318,43 @@ export class BrowserWindowController {
       'verb:ui-focus',
       forceOpen ? 'intelligence-open' : 'intelligence-toggle'
     );
+  }
+
+  openAutopilotSidebar(forceOpen = true): void {
+    if (this.disposed || this.win.isDestroyed()) return;
+    this.win.webContents.send(
+      'verb:ui-focus',
+      forceOpen ? 'autopilot-open' : 'autopilot-toggle'
+    );
+  }
+
+  getWebContentsForTab(tabId: string) {
+    return this.viewHost.getWebContentsForTab(tabId);
+  }
+
+  isTabVisibleInLayout(tabId: string): boolean {
+    return this.viewHost.isTabVisibleInLayout(tabId);
+  }
+
+  scrollTabByInput(
+    tabId: string,
+    direction: 'down' | 'up' | 'top' | 'bottom',
+    amountPx: number
+  ): boolean {
+    return this.viewHost.scrollTabByInput(tabId, direction, amountPx);
+  }
+
+  async navigateTabUrl(tabId: string, url: string): Promise<void> {
+    this.closeReaderMode();
+    this.viewHost.wakeTabIfSuspended(tabId, this.getPartition(this.isPrivateWindow));
+    await this.viewHost.navigateTab(tabId, url);
+  }
+
+  setTabsAgentLocked(tabIds: string[], locked: boolean): void {
+    for (const id of tabIds) {
+      this.tabManager.updateTab(id, { isAgentLocked: locked });
+    }
+    this.broadcastState();
   }
 
   dispose(): void {

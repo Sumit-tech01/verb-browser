@@ -2,6 +2,7 @@ import { app, dialog, ipcMain, Menu, session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AutopilotService } from '@verb/agent-engine';
 import { VerbDatabase } from '@verb/database';
 import { AssistantService, routeAskIntentToAssistant } from '@verb/intelligence';
 import { isTrustedChromeSender, sanitizeUntrustedFilename } from '@verb/security';
@@ -22,6 +23,13 @@ import {
   AssistantRemoveSourceSchema,
   AssistantRequestIdSchema,
   AssistantSendMessageSchema,
+  AutopilotApprovalDecisionSchema,
+  AutopilotExportReceiptSchema,
+  AutopilotPlanDecisionSchema,
+  AutopilotSettingsPatchSchema,
+  AutopilotStartTaskSchema,
+  AutopilotTaskIdSchema,
+  AutopilotUpdateObjectiveSchema,
   BookmarkCreateSchema,
   BookmarkFolderCreateSchema,
   BookmarkIdSchema,
@@ -60,6 +68,7 @@ import {
 import { BrowserWindowController, resolveDesktopPaths } from './browser-controller.js';
 import { SettingsStore } from './settings-store.js';
 import { VerbPulseService } from './ai-service.js';
+import { createElectronAutopilotDriver } from './autopilot-host.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -72,6 +81,7 @@ let db: VerbDatabase;
 let settingsStore: SettingsStore;
 let pulseService: VerbPulseService;
 let assistantService: AssistantService;
+let autopilotService: AutopilotService;
 const sessionManager = new SessionManager();
 
 function broadcastPulseToAll(): void {
@@ -150,6 +160,23 @@ function createWindow(
     },
     onPrivateWindowDisposed: (profileId) => {
       assistantService?.clearPrivateWindowMemory(profileId);
+    },
+    onActIntent: async (windowCtrl, intent) => {
+      windowCtrl.openAutopilotSidebar(true);
+      await autopilotService.startTask(
+        windowCtrl.getActiveProfileId(),
+        windowCtrl.getState().activeWorkspace.id,
+        windowCtrl.isPrivateWindow,
+        {
+          objective: intent.objective,
+          workflowKind: intent.suggestedWorkflow,
+        }
+      );
+    },
+    onTabNavigated: (windowCtrl, tabId, url) => {
+      if (!windowCtrl.isPrivateWindow) {
+        autopilotService?.handleUserBrowserNavigation(windowCtrl.getActiveProfileId(), tabId, url);
+      }
     },
   });
   controllers.set(ctrl.windowId, ctrl);
@@ -919,6 +946,134 @@ function registerIpcHandlers(): void {
       }
     );
   });
+
+  // ---- Phase 5: Verb Autopilot, Guard, Verification & Proof ----
+  ipcMain.handle('verb:autopilot:snapshot', (event) => {
+    const ctrl = resolveTrustedController(event);
+    const st = ctrl.getState();
+    return autopilotService.getSnapshot(
+      ctrl.getActiveProfileId(),
+      st.activeWorkspace.id,
+      ctrl.isPrivateWindow
+    );
+  });
+  ipcMain.handle('verb:autopilot:settings-update', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const patch = AutopilotSettingsPatchSchema.parse(raw);
+    return autopilotService.updateSettings(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      ctrl.isPrivateWindow,
+      patch
+    );
+  });
+  ipcMain.handle('verb:autopilot:start', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AutopilotStartTaskSchema.parse(raw);
+    ctrl.openAutopilotSidebar(true);
+    return await autopilotService.startTask(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      ctrl.isPrivateWindow,
+      input
+    );
+  });
+  ipcMain.handle('verb:autopilot:plan-review', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const decision = AutopilotPlanDecisionSchema.parse(raw);
+    return await autopilotService.reviewPlan(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      decision
+    );
+  });
+  ipcMain.handle('verb:autopilot:approval', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AutopilotApprovalDecisionSchema.parse(raw);
+    return await autopilotService.resolveApproval(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      input
+    );
+  });
+  ipcMain.handle('verb:autopilot:pause', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { taskId } = AutopilotTaskIdSchema.parse(raw);
+    return await autopilotService.pauseTask(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      taskId
+    );
+  });
+  ipcMain.handle('verb:autopilot:resume', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { taskId } = AutopilotTaskIdSchema.parse(raw);
+    return await autopilotService.resumeTask(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      taskId
+    );
+  });
+  ipcMain.handle('verb:autopilot:cancel', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { taskId } = AutopilotTaskIdSchema.parse(raw);
+    return await autopilotService.cancelTask(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      taskId
+    );
+  });
+  ipcMain.handle('verb:autopilot:takeover', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { taskId } = AutopilotTaskIdSchema.parse(raw);
+    return await autopilotService.takeoverManual(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      taskId
+    );
+  });
+  ipcMain.handle('verb:autopilot:update-objective', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AutopilotUpdateObjectiveSchema.parse(raw);
+    return await autopilotService.updateObjective(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      input
+    );
+  });
+  ipcMain.handle('verb:autopilot:export-receipt', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { taskId, format } = AutopilotExportReceiptSchema.parse(raw);
+    const { filename, content } = autopilotService.exportReceipt(
+      ctrl.getActiveProfileId(),
+      taskId,
+      format
+    );
+    const safeName = sanitizeUntrustedFilename(filename, 'verb-proof.md');
+    const chosen = await dialog.showSaveDialog(ctrl.win, {
+      defaultPath: safeName,
+      filters: [{ name: format === 'json' ? 'JSON' : 'Markdown', extensions: [format === 'json' ? 'json' : 'md'] }],
+    });
+    if (chosen.canceled || !chosen.filePath) return { saved: false };
+    fs.writeFileSync(chosen.filePath, content, 'utf8');
+    return { saved: true, path: chosen.filePath };
+  });
+  ipcMain.handle('verb:autopilot:delete-task', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { taskId } = AutopilotTaskIdSchema.parse(raw);
+    return autopilotService.deleteTask(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      taskId
+    );
+  });
+  ipcMain.handle('verb:autopilot:clear-history', (event) => {
+    const ctrl = resolveTrustedController(event);
+    return autopilotService.clearHistory(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id
+    );
+  });
 }
 
 app.whenReady().then(() => {
@@ -997,6 +1152,32 @@ app.whenReady().then(() => {
       }
     },
   });
+
+  autopilotService = new AutopilotService({
+    database: db,
+    aiRuntime: pulseService.getRuntimeManager(),
+    driver: createElectronAutopilotDriver({
+      listControllers: () => Array.from(controllers.values()),
+      getActiveController: getFocusedController,
+    }),
+    onSnapshotChanged: (profileId, snap) => {
+      for (const ctrl of controllers.values()) {
+        if (ctrl.win.isDestroyed() || ctrl.isPrivateWindow) continue;
+        if (ctrl.getActiveProfileId() !== profileId) continue;
+        ctrl.win.webContents.send('verb:autopilot:snapshot', snap);
+      }
+    },
+    onLockTabs: (tabIds, locked) => {
+      for (const ctrl of controllers.values()) {
+        if (!ctrl.win.isDestroyed() && !ctrl.isPrivateWindow) {
+          ctrl.setTabsAgentLocked(tabIds, locked);
+        }
+      }
+    },
+  });
+  for (const p of db.listProfiles()) {
+    autopilotService.recoverInterruptedOnStartup(p.id);
+  }
 
   registerApplicationMenu();
   registerIpcHandlers();

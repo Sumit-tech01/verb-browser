@@ -18,6 +18,7 @@ const QUICK_COMMANDS = [
   { label: 'Open Reader Mode', input: 'open reader mode' },
   { label: 'Split This Window', input: 'split this window' },
   { label: 'Toggle Verb Intelligence', input: 'open verb intelligence' },
+  { label: 'Toggle Verb Autopilot', input: 'open verb autopilot' },
   { label: 'Open Verb Pulse', input: 'open verb pulse' },
   { label: 'Open Privacy Center', input: 'open privacy settings' },
   { label: 'Restore Last Session', input: 'restore my last session' },

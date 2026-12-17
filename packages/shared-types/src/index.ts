@@ -317,7 +317,8 @@ export type DeterministicCommandType =
   | 'restore_session'
   | 'open_privacy_settings'
   | 'open_pulse'
-  | 'toggle_intelligence';
+  | 'toggle_intelligence'
+  | 'toggle_autopilot';
 
 export type VerbIntentMode = 'auto' | 'navigate' | 'search' | 'ask' | 'act';
 
@@ -329,6 +330,14 @@ export type IntelligenceTaskMode =
   | 'compare'
   | 'study'
   | 'write';
+
+export type AutopilotWorkflowKind =
+  | 'documentation_research'
+  | 'internship_discovery'
+  | 'product_comparison'
+  | 'form_preparation'
+  | 'dynamic_interaction'
+  | 'general_task';
 
 export type IntentResult =
   | {
@@ -363,6 +372,14 @@ export type IntentResult =
       suggestedTaskMode: IntelligenceTaskMode;
       suggestAttachCurrentPage: boolean;
       suggestCompareTabs: boolean;
+      label: string;
+    }
+  | {
+      kind: 'act';
+      mode: 'act';
+      rawInput: string;
+      objective: string;
+      suggestedWorkflow: AutopilotWorkflowKind;
       label: string;
     }
   | {
@@ -1132,4 +1149,426 @@ export const AssistantLensInvokeSchema = z.object({
 
 export const AssistantRequestIdSchema = z.object({
   requestId: z.string().min(1).max(80),
+});
+
+// ---- Phase 5: Verb Autopilot, Guard, Verification & Proof Types ----
+
+export const AgentTaskStateSchema = z.enum([
+  'created',
+  'planning',
+  'awaiting_plan_review',
+  'running',
+  'observing',
+  'awaiting_approval',
+  'executing',
+  'verifying',
+  'recovering',
+  'paused',
+  'completed',
+  'partially_completed',
+  'failed',
+  'cancelled',
+  'interrupted',
+]);
+export type AgentTaskState = z.infer<typeof AgentTaskStateSchema>;
+
+export const AgentToolNameSchema = z.enum([
+  'navigate',
+  'search',
+  'observePage',
+  'listTabs',
+  'openTab',
+  'closeTab',
+  'switchTab',
+  'clickElement',
+  'typeText',
+  'scrollPage',
+  'extractText',
+  'extractLinks',
+  'waitForCondition',
+  'verifyCondition',
+  'requestApproval',
+  'finishTask',
+  'cancelTask',
+]);
+export type AgentToolName = z.infer<typeof AgentToolNameSchema>;
+
+export const AgentActionCategorySchema = z.enum([
+  'navigation',
+  'read_only',
+  'tab_management',
+  'safe_interaction',
+  'form_preparation',
+  'consequential_gated',
+]);
+export type AgentActionCategory = z.infer<typeof AgentActionCategorySchema>;
+
+export const AgentToolRiskClassSchema = z.enum([
+  'low_read_only',
+  'medium_navigation_or_ui',
+  'high_form_entry',
+  'critical_consequential',
+]);
+export type AgentToolRiskClass = z.infer<typeof AgentToolRiskClassSchema>;
+
+export const AgentPolicyDecisionKindSchema = z.enum([
+  'allow',
+  'deny',
+  'require_approval',
+  'require_manual_takeover',
+  'unsupported',
+]);
+export type AgentPolicyDecisionKind = z.infer<typeof AgentPolicyDecisionKindSchema>;
+
+export interface AgentPolicyDecision {
+  decision: AgentPolicyDecisionKind;
+  allowed: boolean;
+  reason: string;
+  capabilityId: string;
+  riskClass: AgentToolRiskClass;
+  requiresSingleUseApproval: boolean;
+  approvalActionType?: string;
+  targetOrigin?: string;
+  targetIdentity?: string;
+  payloadSha256?: string;
+}
+
+export interface AgentAuthorizationEnvelope {
+  taskId: string;
+  profileId: string;
+  workspaceId: string;
+  objective: string;
+  permittedOrigins: string[];
+  permittedTools: AgentToolName[];
+  permittedDataSources: Array<'visible_dom' | 'accessibility_tree' | 'tab_metadata' | 'user_input'>;
+  allowedActionCategories: AgentActionCategory[];
+  maxSteps: number;
+  maxDurationMs: number;
+  maxRetries: number;
+  authorizedTabIds: string[];
+  createdAt: number;
+  expiresAt: number;
+  cancelled: boolean;
+}
+
+export interface AgentObservedElement {
+  refId: string;
+  role: string;
+  name: string;
+  tagName?: string;
+  inputType?: string;
+  autocomplete?: string;
+  valuePreview?: string;
+  sensitive: boolean;
+  consequentialHint: boolean;
+  profileId: string;
+  tabId: string;
+  origin: string;
+  frameId: string;
+  navigationEpoch: number;
+  observationGen: number;
+}
+
+export interface AgentPageObservation {
+  observationId: string;
+  profileId: string;
+  tabId: string;
+  origin: string;
+  url: string;
+  title: string;
+  isLoading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  scrollY: number;
+  scrollHeight: number;
+  viewportHeight: number;
+  visibleInLayout: boolean;
+  navigationEpoch: number;
+  observationGen: number;
+  contentTrustLevel: 'untrusted_web';
+  headings: string[];
+  textExcerpt: string;
+  elements: AgentObservedElement[];
+  links: Array<{ text: string; url: string }>;
+  forms: Array<{ action: string; method: string; fieldCount: number }>;
+  observedAt: number;
+  extractionDurationMs: number;
+}
+
+export interface AgentVerificationPredicate {
+  id: string;
+  kind:
+    | 'url_contains'
+    | 'url_origin_in'
+    | 'title_contains'
+    | 'text_present'
+    | 'element_present'
+    | 'min_sources_collected'
+    | 'form_prepared_not_submitted'
+    | 'approval_gate_triggered';
+  expected: string;
+  required: boolean;
+}
+
+export interface AgentVerificationResult {
+  predicateId: string;
+  kind: AgentVerificationPredicate['kind'];
+  expected: string;
+  passed: boolean;
+  observed: string;
+  checkedAt: number;
+}
+
+export interface AgentVerificationOutcome {
+  verified: boolean;
+  partial: boolean;
+  ambiguous: boolean;
+  summary: string;
+  results: AgentVerificationResult[];
+}
+
+export interface AgentPlanStep {
+  stepIndex: number;
+  description: string;
+  toolHint?: AgentToolName;
+  targetOrigin?: string;
+  requiresApproval: boolean;
+  completed: boolean;
+}
+
+export interface AgentPlan {
+  planId: string;
+  objective: string;
+  requiredOutcomes: string[];
+  userConstraints: string[];
+  steps: AgentPlanStep[];
+  expectedSources: string[];
+  requiredPermissions: AgentActionCategory[];
+  potentialBlockers: string[];
+  verificationCriteria: AgentVerificationPredicate[];
+  completionConditions: string[];
+  requiresUserReview: boolean;
+  createdAt: number;
+  revision: number;
+}
+
+export interface AgentApprovalRequest {
+  approvalId: string;
+  taskId: string;
+  actionType: string;
+  toolName: AgentToolName;
+  destinationOrigin: string;
+  targetIdentity: string;
+  payloadPreview: string;
+  payloadSha256: string;
+  navigationEpoch: number;
+  reason: string;
+  status: 'pending' | 'approved' | 'denied' | 'expired' | 'invalidated' | 'consumed';
+  singleUse: true;
+  createdAt: number;
+  expiresAt: number;
+  resolvedAt: number | null;
+}
+
+export interface AgentActionLog {
+  actionId: string;
+  taskId: string;
+  stepNumber: number;
+  toolName: AgentToolName;
+  argsRedactedJson: string;
+  capabilityId: string;
+  riskClass: AgentToolRiskClass;
+  policyDecision: AgentPolicyDecisionKind;
+  policyReason: string;
+  status: 'executed' | 'blocked' | 'failed' | 'cancelled' | 'awaiting_approval';
+  tabId: string | null;
+  origin: string | null;
+  navigationEpoch: number | null;
+  durationMs: number;
+  error: string | null;
+  evidenceSummary: string;
+  executedAt: number;
+}
+
+export interface AgentTaskEvent {
+  eventId: string;
+  taskId: string;
+  state: AgentTaskState;
+  message: string;
+  timestamp: number;
+}
+
+export interface AgentProofReceipt {
+  receiptId: string;
+  taskId: string;
+  profileId: string;
+  objective: string;
+  startedAt: number;
+  endedAt: number;
+  finalStatus: AgentTaskState;
+  completedObjectives: string[];
+  unresolvedObjectives: string[];
+  websitesVisited: string[];
+  actions: Array<{
+    stepNumber: number;
+    toolName: AgentToolName;
+    status: AgentActionLog['status'];
+    policyDecision: AgentPolicyDecisionKind;
+    origin: string | null;
+    evidenceSummary: string;
+  }>;
+  verificationResults: AgentVerificationResult[];
+  sourceReferences: Array<{ title: string; url: string; excerpt: string }>;
+  approvalRecords: Array<{
+    approvalId: string;
+    actionType: string;
+    destinationOrigin: string;
+    targetIdentity: string;
+    payloadSha256: string;
+    status: AgentApprovalRequest['status'];
+  }>;
+  recoveryAttempts: Array<{ stepNumber: number; reason: string; outcome: string }>;
+  errors: string[];
+  modelConfig: {
+    provider: AiProviderId | 'deterministic';
+    modelId: string | null;
+    operatingMode: AiOperatingMode;
+  };
+}
+
+export interface AgentExtractedDataItem {
+  id: string;
+  sourceUrl: string;
+  sourceTitle: string;
+  extractedText: string;
+  attributes: Record<string, string>;
+  collectedAt: number;
+}
+
+export interface AgentTaskRecord {
+  taskId: string;
+  profileId: string;
+  workspaceId: string;
+  workflowKind: AutopilotWorkflowKind;
+  objective: string;
+  state: AgentTaskState;
+  stepCount: number;
+  maxSteps: number;
+  retryCount: number;
+  currentTabId: string | null;
+  currentUrl: string | null;
+  currentActionLabel: string | null;
+  statusMessage: string;
+  resultSummary: string | null;
+  extractedItems: AgentExtractedDataItem[];
+  error: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  updatedAt: number;
+}
+
+export interface AgentSettings {
+  profileId: string;
+  autopilotEnabled: boolean;
+  defaultMaxSteps: number;
+  defaultMaxDurationMs: number;
+  defaultMaxRetries: number;
+  requirePlanReviewForComplex: boolean;
+  retentionDays: number;
+  updatedAt: number;
+}
+
+export interface AgentSnapshot {
+  profileId: string;
+  workspaceId: string;
+  isPrivateWindow: boolean;
+  settings: AgentSettings;
+  activeTask: AgentTaskRecord | null;
+  activeEnvelope: AgentAuthorizationEnvelope | null;
+  activePlan: AgentPlan | null;
+  activeObservation: AgentPageObservation | null;
+  pendingApproval: AgentApprovalRequest | null;
+  actions: AgentActionLog[];
+  events: AgentTaskEvent[];
+  latestReceipt: AgentProofReceipt | null;
+  taskHistory: AgentTaskRecord[];
+}
+
+export const AutopilotStartTaskSchema = z.object({
+  objective: z.string().trim().min(2).max(2000),
+  permittedOrigins: z.array(z.string().trim().min(1).max(256)).max(20).optional(),
+  maxSteps: z.number().int().min(1).max(30).optional(),
+  maxDurationMs: z.number().int().min(10_000).max(300_000).optional(),
+  maxRetries: z.number().int().min(0).max(5).optional(),
+  requirePlanReview: z.boolean().optional(),
+  workflowKind: z
+    .enum([
+      'documentation_research',
+      'internship_discovery',
+      'product_comparison',
+      'form_preparation',
+      'dynamic_interaction',
+      'general_task',
+    ])
+    .optional(),
+  tabIds: z.array(z.string().min(1).max(64)).max(8).optional(),
+  verificationPredicates: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(64),
+        kind: z.enum([
+          'url_contains',
+          'url_origin_in',
+          'title_contains',
+          'text_present',
+          'element_present',
+          'min_sources_collected',
+          'form_prepared_not_submitted',
+          'approval_gate_triggered',
+        ]),
+        expected: z.string().min(1).max(500),
+        required: z.boolean().default(true),
+      })
+    )
+    .max(10)
+    .optional(),
+});
+
+export const AutopilotTaskIdSchema = z.object({
+  taskId: z.string().min(1).max(64),
+});
+
+export const AutopilotPlanDecisionSchema = z.object({
+  taskId: z.string().min(1).max(64),
+  approve: z.boolean(),
+  revisedObjective: z.string().trim().min(2).max(2000).optional(),
+  revisedSteps: z.array(z.string().trim().min(1).max(400)).min(1).max(16).optional(),
+  additionalOrigins: z.array(z.string().trim().min(1).max(256)).max(10).optional(),
+});
+
+export const AutopilotApprovalDecisionSchema = z.object({
+  taskId: z.string().min(1).max(64),
+  approvalId: z.string().min(1).max(64),
+  approve: z.boolean(),
+});
+
+export const AutopilotUpdateObjectiveSchema = z.object({
+  taskId: z.string().min(1).max(64),
+  objective: z.string().trim().min(2).max(2000),
+  additionalOrigins: z.array(z.string().trim().min(1).max(256)).max(10).optional(),
+});
+
+export const AutopilotSettingsPatchSchema = z.object({
+  autopilotEnabled: z.boolean().optional(),
+  defaultMaxSteps: z.number().int().min(1).max(30).optional(),
+  defaultMaxDurationMs: z.number().int().min(10_000).max(300_000).optional(),
+  defaultMaxRetries: z.number().int().min(0).max(5).optional(),
+  requirePlanReviewForComplex: z.boolean().optional(),
+  retentionDays: z.number().int().min(0).max(3650).optional(),
+});
+
+export const AutopilotExportReceiptSchema = z.object({
+  taskId: z.string().min(1).max(64),
+  format: z.enum(['json', 'markdown']),
 });

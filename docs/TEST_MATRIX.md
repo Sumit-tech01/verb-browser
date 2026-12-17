@@ -1,6 +1,6 @@
 # Test & Evaluation Matrix — Verb.
 
-**Date:** 2026-12-16  
+**Date:** 2026-12-17  
 **Framework Stack:** Vitest (unit/integration), Playwright (E2E/Electron), custom Agent & Security eval harnesses.  
 
 ---
@@ -123,3 +123,25 @@
 | AI Quality Eval (`benchmark-phase4-models.mjs`) | **MEASURED (Ollama) / Skipped (Uncached GGUF)** | `qwen3.5:2b` (`6,667 ms` cold load, `7.0–9.7 tok/s`, multi-turn `Pass`, `[Source 1]` citation `Pass`, missing `Unknown` `Pass`, Marathi `"Lokpal"` semantic error noted); uncached `0.5B`/`1.5B` GGUFs skipped due to `~50–60 KB/s` network speed. |
 | Browser Baseline (`benchmark-phase3-browser.mjs`) | **MEASURED** | Cold `1,499 ms`, Warm `1,304 ms`, Idle `315.4 MB` (`0%` CPU), 10 tabs `925.8 MB` -> `424.9 MB` after closing 9 tabs (`-500.9 MB`), Tab switch `10.1 ms`, Shutdown `236 ms`. |
 | Packaged Binary Probe (`pack:dir` -> `Verb.app`) | **PASS** | Packaged `Verb.app/Contents/MacOS/Verb` launched and rendered `IntelligenceSidebar` + `Verb Pulse` setup card cleanly. |
+
+---
+
+## 7. Phase 5 Verb Autopilot Verification Log
+
+**Run Date:** 2026-12-17  
+**Environment:** macOS `26.7.3` (`darwin-x64`), Intel Core i7-9750H (6 cores / 12 threads @ 2.60 GHz), 16 GB RAM, Electron `45.7.0` / Chromium `156.0.8078.129` / Node `24.23.0`, Ollama `qwen3.5:2b` (`Q8_0`).
+
+| Suite / Check | Outcome | Observed Evidence |
+| :--- | :--- | :--- |
+| Lint (`pnpm lint`) | **PASS (19/19)** | `apps/phase0-prototype` + 18 TypeScript workspace packages/desktop checks pass cleanly. |
+| TypeScript (`pnpm typecheck`) | **PASS (19/19)** | Strict TypeScript checks pass across all packages, main, preload, renderer, and `ai-worker`. |
+| Vitest Suites (`pnpm test`) | **PASS (70/70)** | `shared-types` (4), `security` (7), `database` (4), `reader-engine` (2), `intent-engine` (6), `tab-manager` (3), `session-manager` (3), `context-engine` (4), `browser-core` (4), `model-manager` (3), `ai-runtime` (5), `intelligence` (4), `permission-engine` (3), `agent-tools` (2), `task-verification` (2), `agent-engine` (13: 3 loop/isolation + 10 eval categories), `desktop` (1). |
+| Phase 0 Regression (`prototype:verify`) | **6/7 PASS (1 Timeout)** | 6 checks passed (`forcedInjectionGuard` passed); `localOllamaAndInjectionGuard` timed out at `60,006 ms` in legacy Phase 0 `ollama-client.mjs` without `think: false`. |
+| Phase 1 Smoke Regression (`desktop-smoke.mjs`) | **PASS (6/6)** | Startup with Ollama off, `WebContentsView` isolation, themes, error handling, blocked `file:///etc/passwd` protocol, Private window cookie isolation. |
+| Phase 2 E2E Regression (`phase2-e2e.mjs`) | **PASS (7/7)** | History/private exclusion, bookmarks safe HTML import, dual Split View, sanitized Reader Mode, profile/workspace isolation, downloads/Privacy Center, crash recovery. |
+| Phase 3 E2E Regression (`phase3-e2e.mjs`) | **PASS (8/8)** | Hardware detection, wizard skip, HTTPS download cancel/cleanup, streaming + concurrent tab open, unload, `SIGKILL` worker crash recovery (`crashCount: 1`), security guards. |
+| Phase 4 E2E Regression (`phase4-e2e.mjs`) | **8/9 PASS (Expected Change)** | All contextual AI/injection/stale/private checks pass; `actModeBlocked` returns `false` because Phase 5 enabled `ACT` mode in `Verb Intent`. |
+| Phase 5 E2E (`phase5-e2e.mjs`) | **PASS (8/8)** | `openAutopilotSidebar`, `planReviewAndDocResearch`, `multiTabExecution`, `controlledFormAndApprovalGate` (filled `Full Name` only, paused at SHA-256 approval, executed once), `dynamicInteraction` (`/dynamic` → `/dynamic-step2`), `promptInjectionAndOriginGuard`, `cancelStopsFurtherActions` (`paused`/`takeover`/`cancelled`), `privateAndProfileIsolation`. |
+| Agent Evaluation (`benchmark.test.ts` & `benchmark-phase5-agent.mjs`) | **10/10 Deterministic; 80%/60% Live Ollama** | Deterministic 10-category suite `10/10` (`362 ms`); live Ollama `qwen3.5:2b` 5-case eval: `80%` schema valid, `60%` semantic (`6,925–30,062 ms`). |
+| Browser Baseline (`benchmark-phase3-browser.mjs`) | **MEASURED** | Cold `1,444 ms`, Warm `1,301 ms`, Idle `317.9 MB` (`0%` CPU), 10 tabs `928.6 MB` -> `428.8 MB` after closing 9 tabs, Tab switch `17.1 ms`, Shutdown `586 ms`. |
+| Packaged Binary Probe (`pack:dir` -> `Verb.app`) | **PASS** | Produced unsigned `apps/desktop/dist-installers/mac/Verb.app` (`darwin-x64`); binary initialized `safeStorage` cleanly. |
