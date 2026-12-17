@@ -442,10 +442,15 @@ export function AutopilotSidebar({
                 Approval Required ({pendingApproval.actionType})
               </div>
               <div className="text-[11px]">{pendingApproval.reason}</div>
+              {pendingApproval.actionPreviewSummary && (
+                <div className="text-[11px] font-medium text-amber-200 bg-black/25 px-2 py-1 rounded">
+                  Preview: {pendingApproval.actionPreviewSummary}
+                </div>
+              )}
               <div className="font-mono text-[10px] space-y-0.5 text-[var(--verb-text-muted)] break-all">
                 <div>Origin: {pendingApproval.destinationOrigin}</div>
                 <div>Target: {pendingApproval.targetIdentity}</div>
-                <div>Epoch: {pendingApproval.navigationEpoch}</div>
+                <div>Epoch: {pendingApproval.navigationEpoch}{typeof pendingApproval.observationGen === 'number' ? ` · Gen: ${pendingApproval.observationGen}` : ''}</div>
                 <div>Payload SHA-256: {pendingApproval.payloadSha256.slice(0, 20)}...</div>
               </div>
               <div className="flex flex-wrap gap-1.5 pt-1">

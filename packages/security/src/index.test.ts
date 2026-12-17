@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import {
   validateWebUrl,
@@ -9,6 +10,10 @@ import {
   sanitizeUntrustedFilename,
   isBasicTrackerDomain,
 } from './index.js';
+import {
+  canonicalReleaseManifestPayload,
+  verifySignedReleaseManifest,
+} from './manifest.js';
 
 describe('@verb/security', () => {
   it('blocks dangerous protocols and accepts http/https/verb://newtab', () => {
@@ -95,5 +100,67 @@ describe('@verb/security', () => {
     expect(sanitizeUntrustedFilename('..')).toBe('download.bin');
     expect(isBasicTrackerDomain('https://www.google-analytics.com/collect')).toBe(true);
     expect(isBasicTrackerDomain('https://github.com/')).toBe(false);
+  });
+
+  it('verifies Ed25519 signed release manifests and rejects tampered, rollback, or checksum mismatches', () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const body = {
+      version: '0.6.0',
+      versionCode: 600,
+      platform: 'darwin-x64' as const,
+      publishedAt: '2026-12-17T00:00:00Z',
+      minAllowedVersionCode: 500,
+      artifactName: 'Verb-0.6.0-x64.dmg',
+      artifactSha256: 'a'.repeat(64),
+      artifactSizeBytes: 120_000_000,
+      releaseUrl: 'https://verb.sumitjagtap.dev/releases/Verb-0.6.0-x64.dmg',
+      notes: 'Phase 6 Verb Guard hardening build',
+    };
+    const sig = crypto
+      .sign(null, Buffer.from(canonicalReleaseManifestPayload(body), 'utf8'), privateKey)
+      .toString('base64');
+    const manifest = { ...body, signatureBase64: sig };
+
+    expect(
+      verifySignedReleaseManifest({
+        manifest,
+        publicKeyPem: pubPem,
+        currentVersionCode: 500,
+        expectedPlatform: 'darwin-x64',
+        actualArtifactSha256: 'a'.repeat(64),
+      }).valid
+    ).toBe(true);
+
+    // Tampered URL fails signature verification
+    expect(
+      verifySignedReleaseManifest({
+        manifest: { ...manifest, releaseUrl: 'https://evil.example/Verb.dmg' },
+        publicKeyPem: pubPem,
+        currentVersionCode: 500,
+        expectedPlatform: 'darwin-x64',
+      }).valid
+    ).toBe(false);
+
+    // Downgrade rollback rejected
+    expect(
+      verifySignedReleaseManifest({
+        manifest,
+        publicKeyPem: pubPem,
+        currentVersionCode: 700,
+        expectedPlatform: 'darwin-x64',
+      }).isDowngrade
+    ).toBe(true);
+
+    // Artifact checksum mismatch rejected
+    expect(
+      verifySignedReleaseManifest({
+        manifest,
+        publicKeyPem: pubPem,
+        currentVersionCode: 500,
+        expectedPlatform: 'darwin-x64',
+        actualArtifactSha256: 'b'.repeat(64),
+      }).valid
+    ).toBe(false);
   });
 });

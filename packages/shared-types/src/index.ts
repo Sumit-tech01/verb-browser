@@ -242,6 +242,7 @@ export type ActivePanelId =
   | 'profiles'
   | 'spaces'
   | 'privacy'
+  | 'guard'
   | 'pulse'
   | 'settings';
 
@@ -249,6 +250,8 @@ export interface BrowserWindowState {
   windowId: number;
   isPrivateWindow: boolean;
   isFullscreen: boolean;
+  safeMode?: boolean;
+  lockdownActive?: boolean;
   activeProfile: ProfileRecord;
   profiles: ProfileRecord[];
   activeWorkspace: WorkspaceRecord;
@@ -1231,6 +1234,8 @@ export interface AgentPolicyDecision {
   targetOrigin?: string;
   targetIdentity?: string;
   payloadSha256?: string;
+  actionPreviewSummary?: string;
+  observationGen?: number;
 }
 
 export interface AgentAuthorizationEnvelope {
@@ -1249,6 +1254,7 @@ export interface AgentAuthorizationEnvelope {
   createdAt: number;
   expiresAt: number;
   cancelled: boolean;
+  revokedCapabilities?: string[];
 }
 
 export interface AgentObservedElement {
@@ -1355,13 +1361,17 @@ export interface AgentPlan {
 export interface AgentApprovalRequest {
   approvalId: string;
   taskId: string;
+  profileId?: string;
   actionType: string;
   toolName: AgentToolName;
   destinationOrigin: string;
   targetIdentity: string;
   payloadPreview: string;
+  actionPreviewSummary?: string;
   payloadSha256: string;
   navigationEpoch: number;
+  observationGen?: number;
+  approvalNonce?: string;
   reason: string;
   status: 'pending' | 'approved' | 'denied' | 'expired' | 'invalidated' | 'consumed';
   singleUse: true;
@@ -1571,4 +1581,188 @@ export const AutopilotSettingsPatchSchema = z.object({
 export const AutopilotExportReceiptSchema = z.object({
   taskId: z.string().min(1).max(64),
   format: z.enum(['json', 'markdown']),
+});
+
+// ---- Phase 6: Verb Guard, Verb Trust, Verb Audit & Secure Updates ----
+
+export const AgentCapabilityIdSchema = z.enum([
+  'public_read',
+  'account_read',
+  'navigation',
+  'tab_create',
+  'tab_switch',
+  'page_scroll',
+  'safe_interact',
+  'info_extract',
+  'form_prep',
+  'downloads',
+  'file_upload',
+  'external_submit',
+]);
+export type AgentCapabilityId = z.infer<typeof AgentCapabilityIdSchema>;
+
+export const DataProvenanceSourceSchema = z.enum([
+  'user_instruction',
+  'public_web',
+  'account_page',
+  'user_file',
+  'browser_metadata',
+  'settings',
+  'other_tab',
+  'model_output',
+]);
+export type DataProvenanceSource = z.infer<typeof DataProvenanceSourceSchema>;
+
+export const SiteAiAccessLevelSchema = z.enum(['scoped_agent', 'read_only', 'ai_disabled']);
+export type SiteAiAccessLevel = z.infer<typeof SiteAiAccessLevelSchema>;
+
+export interface SiteAiPolicyRule {
+  profileId: string;
+  origin: string;
+  accessLevel: SiteAiAccessLevel;
+  grantAccountAccess: boolean;
+  allowFormPrep: boolean;
+  note: string;
+  updatedAt: number;
+}
+
+export const SecurityEventCategorySchema = z.enum([
+  'policy_deny',
+  'origin_violation',
+  'malformed_proposal',
+  'suspicious_navigation',
+  'stale_ref',
+  'approval_replay',
+  'approval_tamper',
+  'profile_mismatch',
+  'sensitive_field',
+  'loop_limit',
+  'worker_failure',
+  'lockdown',
+  'safe_mode',
+  'data_flow_block',
+  'toctou_block',
+  'consequential_gate',
+]);
+export type SecurityEventCategory = z.infer<typeof SecurityEventCategorySchema>;
+
+export const SecuritySeveritySchema = z.enum(['info', 'low', 'medium', 'high', 'critical']);
+export type SecuritySeverity = z.infer<typeof SecuritySeveritySchema>;
+
+export interface SecurityAuditEvent {
+  eventId: string;
+  profileId: string;
+  taskId: string | null;
+  category: SecurityEventCategory;
+  severity: SecuritySeverity;
+  origin: string | null;
+  actionCategory: string;
+  policyDecision: string;
+  reason: string;
+  verificationResult: string | null;
+  approvalStatus: string | null;
+  automatedResponse: string | null;
+  createdAt: number;
+}
+
+export interface SignedReleaseManifest {
+  version: string;
+  versionCode: number;
+  platform: 'darwin-x64' | 'darwin-arm64' | 'win32-x64' | 'linux-x64';
+  publishedAt: string;
+  minAllowedVersionCode: number;
+  artifactName: string;
+  artifactSha256: string;
+  artifactSizeBytes: number;
+  releaseUrl: string;
+  notes: string;
+  signatureBase64: string;
+}
+
+export interface ManifestVerifyResult {
+  valid: boolean;
+  reason: string;
+  version?: string;
+  versionCode?: number;
+  isDowngrade?: boolean;
+  signatureVerified?: boolean;
+  checksumFormatValid?: boolean;
+}
+
+export interface SecurityGuardState {
+  safeMode: boolean;
+  lockdownActive: boolean;
+  lockdownReason: string | null;
+  lockdownAt: number | null;
+  sentinelStatus: 'nominal' | 'elevated' | 'locked_down';
+  consecutiveDenials: number;
+  revokedCapabilities: AgentCapabilityId[];
+}
+
+export interface SecurityGuardSnapshot {
+  profileId: string;
+  guardState: SecurityGuardState;
+  sitePolicies: SiteAiPolicyRule[];
+  auditEvents: SecurityAuditEvent[];
+  capabilityDescriptors: Array<{
+    id: AgentCapabilityId;
+    label: string;
+    risk: 'low' | 'medium' | 'high' | 'critical';
+    enabledInTask: boolean;
+    revoked: boolean;
+  }>;
+  dependencyAuditSummary: {
+    auditedAt: string;
+    prodAdvisoriesCritical: number;
+    prodAdvisoriesHigh: number;
+    note: string;
+  };
+  manifestCheckSample: ManifestVerifyResult;
+}
+
+export const GuardSetSitePolicySchema = z.object({
+  origin: z.string().trim().min(1).max(256),
+  accessLevel: SiteAiAccessLevelSchema,
+  grantAccountAccess: z.boolean().default(false),
+  allowFormPrep: z.boolean().default(false),
+  note: z.string().max(240).default(''),
+});
+
+export const GuardDeleteSitePolicySchema = z.object({
+  origin: z.string().trim().min(1).max(256),
+});
+
+export const GuardRevokeCapabilitySchema = z.object({
+  capabilityId: AgentCapabilityIdSchema,
+  revoked: z.boolean(),
+});
+
+export const GuardToggleSafeModeSchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const GuardLockdownSchema = z.object({
+  reason: z.string().trim().max(300).optional(),
+});
+
+export const GuardAuditQuerySchema = z.object({
+  query: z.string().max(120).optional(),
+  severity: SecuritySeveritySchema.optional(),
+  category: SecurityEventCategorySchema.optional(),
+  taskId: z.string().max(64).optional(),
+  daysBack: z.number().int().min(1).max(365).optional(),
+  limit: z.number().int().min(1).max(500).default(150),
+});
+
+export const GuardExportAuditSchema = z.object({
+  format: z.enum(['json', 'markdown']),
+  limit: z.number().int().min(1).max(1000).default(250),
+});
+
+export const GuardVerifyManifestSchema = z.object({
+  manifestJson: z.string().min(2).max(20_000),
+  publicKeyPem: z.string().min(20).max(4000),
+  currentVersionCode: z.number().int().min(1).default(600),
+  expectedPlatform: z.enum(['darwin-x64', 'darwin-arm64', 'win32-x64', 'linux-x64']).default('darwin-x64'),
+  actualArtifactSha256: z.string().max(64).optional(),
 });

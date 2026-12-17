@@ -132,6 +132,7 @@ export function App() {
     const showPerm = Boolean(browserState.pendingPermission);
     const showFeedback = Boolean(intentFeedback);
     const showRecovery = browserState.crashRecoveryAvailable;
+    const showGuardBanner = Boolean(browserState.safeMode || browserState.lockdownActive);
     const showSplitBar = browserState.splitView.enabled;
 
     const topOffset =
@@ -139,6 +140,7 @@ export function App() {
       (showBookmarksBar ? 28 : 0) +
       (showRecovery ? 38 : 0) +
       (showFeedback ? 34 : 0) +
+      (showGuardBanner ? 30 : 0) +
       (agentRunning ? 28 : 0) +
       (showPerm ? 42 : 0) +
       (showFind ? 40 : 0) +
@@ -355,6 +357,30 @@ export function App() {
                 Stop
               </button>
             </div>
+          </div>
+        )}
+
+        {(browserState.safeMode || browserState.lockdownActive) && (
+          <div
+            className={`h-[30px] shrink-0 flex items-center justify-between px-3 border-b text-[11px] font-semibold ${
+              browserState.lockdownActive
+                ? 'bg-red-500/15 text-red-400'
+                : 'bg-amber-500/15 text-amber-300'
+            }`}
+            style={{ borderColor: 'var(--verb-border)' }}
+          >
+            <span>
+              {browserState.lockdownActive
+                ? 'EMERGENCY AGENT LOCKDOWN ACTIVE — All autonomous execution halted.'
+                : 'SAFE MODE ACTIVE — Browsing enabled; AI & Autopilot disabled.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setActivePanel('guard')}
+              className="underline text-[11px]"
+            >
+              Open Verb Guard
+            </button>
           </div>
         )}
 

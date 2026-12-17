@@ -115,14 +115,42 @@ async function run() {
     const setupVisible = await page.getByRole('button', { name: 'Open Verb Pulse Setup' }).isVisible();
     report.checks.disabledAiSetupEmptyState = { passed: setupVisible };
 
-    // 2. Act mode blocked safely without converting to web search
+    // 2. ACT routes cleanly to Autopilot while ASK stays read-only & requires valid envelope / blocks unauthorized actions
+    console.error('[p4] 2. testing actSearchAskBoundaries');
     const intentInput = page.getByLabel('Verb Intent address and command bar');
+    await intentInput.fill('summarize this architecture note');
+    const askRes = await page.evaluate(async () => {
+      try {
+        return await window.verbBrowser.submitIntent('summarize this architecture note', undefined, 'ask');
+      } catch (err) {
+        return { kind: 'ask_rejected_when_ai_off', error: String(err) };
+      }
+    });
     await intentInput.fill('submit my job application now');
     await intentInput.press('Enter');
-    await page.waitForTimeout(300);
-    const actFeedback = await page.locator('text=Autonomous website actions').isVisible();
-    report.checks.actModeBlocked = { passed: actFeedback };
+    await page.waitForTimeout(400);
+    const apSnapAfterAct = await page.evaluate(() => window.verbBrowser.getAutopilotSnapshot());
+    const actTaskId = apSnapAfterAct.activeTask?.taskId;
+    if (actTaskId) {
+      await page.evaluate((tid) => window.verbBrowser.cancelAutopilotTask(tid), actTaskId);
+    }
+    const apCancelledSnap = await page.evaluate(() => window.verbBrowser.getAutopilotSnapshot());
+    report.checks.actSearchAskBoundaries = {
+      passed:
+        (askRes.kind === 'ask' || askRes.kind === 'ask_rejected_when_ai_off') &&
+        Boolean(apSnapAfterAct.activeTask) &&
+        apSnapAfterAct.activeTask.state === 'awaiting_plan_review' &&
+        Boolean(apSnapAfterAct.activeEnvelope?.taskId) &&
+        apCancelledSnap.activeTask?.state === 'cancelled',
+      details: {
+        askKind: askRes.kind,
+        actRoutedTaskId: actTaskId,
+        actInitialState: apSnapAfterAct.activeTask?.state,
+        cancelledState: apCancelledSnap.activeTask?.state,
+      },
+    };
 
+    console.error('[p4] 3. attaching /article', actTaskId, apCancelledSnap.activeTask?.state);
     // 3. Navigate tab to /article and attach source -> verify password/hidden/OTP redaction & exclusion
     await intentInput.fill(`${baseUrl}/article`);
     await intentInput.press('Enter');
@@ -160,6 +188,7 @@ async function run() {
       return { ready: false, model: null };
     });
 
+    console.error('[p4] 4. testing live Ollama:', pulseSetup);
     if (pulseSetup.ready) {
       // Test grounded Ask via Intent bar
       await intentInput.fill('summarize this page in 2 short bullets with [Source 1]');
@@ -301,6 +330,7 @@ async function run() {
       };
     }
 
+    console.error('[p4] 8. testing private window & profile isolation');
     // 8. Private window zero persistence + Profile isolation + Ephemeral + Export
     const privWinPromise = electronApp.waitForEvent('window');
     await page.evaluate(() => window.verbBrowser.openPrivateWindow());
@@ -316,19 +346,30 @@ async function run() {
     await page.evaluate((pid) => window.verbBrowser.switchProfile(pid), workProf.profile.id);
     const workSnap = await page.evaluate(() => window.verbBrowser.getAssistantSnapshot());
 
+    const privActBlocked = await privPage.evaluate(() =>
+      window.verbBrowser.submitIntent('submit my job application now', undefined, 'act')
+    );
+
     report.checks.privateWindowAndProfileIsolation = {
       passed:
         privSnap.isPrivateWindow === true &&
         privConvSnap.conversations[0]?.isEphemeral === true &&
+        privActBlocked.kind === 'act_unavailable' &&
         workSnap.profileId === workProf.profile.id &&
         workSnap.conversations.length === 0,
       details: {
         privIsEphemeral: privConvSnap.conversations[0]?.isEphemeral,
+        privActKind: privActBlocked.kind,
         workProfileConversations: workSnap.conversations.length,
       },
     };
 
     console.log(JSON.stringify(report, null, 2));
+    const failed = Object.entries(report.checks).filter(([, v]) => !v.passed);
+    if (failed.length > 0) {
+      console.error('Failed Phase 4 E2E checks:', failed.map(([k]) => k));
+      process.exitCode = 1;
+    }
   } finally {
     try {
       electronApp?.process()?.kill('SIGKILL');
@@ -340,7 +381,7 @@ async function run() {
 
 run()
   .then(() => {
-    process.exit(0);
+    process.exit(process.exitCode ?? 0);
   })
   .catch((err) => {
     console.error(err);

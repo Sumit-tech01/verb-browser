@@ -1,6 +1,6 @@
 # System Architecture — Verb. Browser
 
-**Version:** 0.5 (Phase 5 Implemented)  
+**Version:** 0.6 (Phase 6 Implemented)  
 **Date:** 2026-12-17  
 
 ---
@@ -68,33 +68,33 @@ Verb uses a strict **multi-process privilege separation** built on Electron:
 verb-browser/
 ├── apps/
 │   ├── phase0-prototype/   # Phase 0 feasibility harness (kept for regression)
-│   └── desktop/            # Phase 1–5 Electron desktop app (main, preload, renderer, worker/ai-worker, autopilot-host)
-├── packages/               # Implemented Phase 1–5 modules
+│   └── desktop/            # Phase 1–6 Electron desktop app (main, preload, renderer, worker/ai-worker, autopilot-host)
+├── packages/               # Implemented Phase 1–6 modules
 │   ├── shared-types/       # Domain types + Zod IPC, Assistant/Context & Autopilot schemas
-│   ├── security/           # URL validation, IPC sender guard, URL redaction, safe filenames
-│   ├── database/           # node:sqlite persistence (v1–v4 migrations), Netscape HTML bookmarks I/O
+│   ├── security/           # URL validation, IPC sender guard, redaction, safe filenames, Ed25519 update manifests
+│   ├── database/           # node:sqlite persistence (v1–v5 migrations), Verb Trust & security audit tables, bookmarks I/O
 │   ├── reader-engine/      # @mozilla/readability + linkedom + sanitize-html article pipeline
 │   ├── model-manager/      # Curated Apache-2.0 registry, Verb Pulse hardware probe, SHA-256 downloader
 │   ├── ai-runtime/         # AiProvider abstraction, node-llama-cpp worker engine, Ollama loopback adapter
 │   ├── context-engine/     # Fixed-purpose DOM extractor constants, secret redactor, injection detector, budgeter
 │   ├── intelligence/       # Read-only AssistantService, citation validator, conversation persistence/ephemeral store
-│   ├── permission-engine/  # Phase 5 Verb Guard policy engine, task envelopes, single-use SHA-256 approvals
+│   ├── permission-engine/  # Phase 5–6 Verb Guard policy chain, origin/data-flow firewalls, capabilities, sentinel, approvals, audit
 │   ├── agent-tools/        # Phase 5 bounded 17-tool registry, internal CDP AX/DOM observer & driver
 │   ├── task-verification/  # Phase 5 Verb Verify predicates & redacted Verb Proof receipt builder
-│   ├── agent-engine/       # Phase 5 AutopilotService, 15-state machine, planner & hybrid step proposer
+│   ├── agent-engine/       # Phase 5–6 AutopilotService, 15-state machine, planner, hybrid step proposer, Sentinel escalation
 │   ├── intent-engine/      # Tier 1 deterministic commands + 4-mode Navigate/Search/Ask/Act router
 │   ├── tab-manager/        # Tabs, groups, pinning, search, closed stack, idle sleep logic
 │   ├── session-manager/    # Persistent/private partitions, permissions, downloads, basic tracker opt-in
 │   ├── browser-core/       # WebContentsView lifecycle, Split View, Verb Lens context menu, safe DOM capture
 │   └── design-system/      # Carbon/Lime/Paper CSS tokens + reduced-motion support
 ├── docs/
-│   ├── architecture/       # ARCHITECTURE, DATABASE_SCHEMA, PROFILE_ISOLATION, SESSION_RESTORATION, AI_RUNTIME, MODEL_MANAGER, INFERENCE_WORKER, RESOURCE_MANAGEMENT, INTELLIGENCE_ENGINE, CONTEXT_ENGINE, CONVERSATION_STORAGE, SOURCE_GROUNDING, AGENT_ENGINE, AGENT_STATE_MACHINE, BROWSER_TOOL_REGISTRY, TASK_AUTHORIZATION, TASK_VERIFICATION, AGENT_PERSISTENCE
+│   ├── architecture/       # ARCHITECTURE, DATABASE_SCHEMA, ..., AGENT_PERSISTENCE, VERB_GUARD
 │   ├── compatibility/      # Live auth & website media matrices
-│   ├── benchmarks/         # Phase 1–5 AI & browser baselines
-│   ├── security/           # SECURITY.md, PHASE2–5 security reviews, PHASE5_THREAT_MODEL, AGENT_PROMPT_INJECTION_TESTS
+│   ├── benchmarks/         # Phase 1–6 AI, Verb Guard & browser baselines
+│   ├── security/           # SECURITY.md, PHASE2–6 reviews/threat models, approval/capability/data-flow/IPC/dependency/update audits
 │   └── reports/            # Phase reports
 └── tests/
     ├── compatibility/      # Live Electron compat probe
-    └── end-to-end/         # Playwright desktop smoke, Phase 2–5 E2E, and benchmark suites
+    └── end-to-end/         # Playwright desktop smoke, Phase 2–6 E2E, and benchmark suites
 ```
-*(Remaining packages such as `voice-engine`, `memory-engine`, `workflow-engine`, and `apps/website` will be added progressively in Phases 6–11.)*
+*(Remaining packages such as `voice-engine`, `memory-engine`, `workflow-engine`, and `apps/website` will be added progressively in Phases 7–11.)*

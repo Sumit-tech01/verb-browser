@@ -21,6 +21,7 @@ const QUICK_COMMANDS = [
   { label: 'Toggle Verb Autopilot', input: 'open verb autopilot' },
   { label: 'Open Verb Pulse', input: 'open verb pulse' },
   { label: 'Open Privacy Center', input: 'open privacy settings' },
+  { label: 'Safe Mode: Open Verb Guard', input: 'open privacy settings' },
   { label: 'Restore Last Session', input: 'restore my last session' },
   { label: 'Switch to Vertical Tabs', input: 'use vertical tabs' },
   { label: 'Switch to Horizontal Tabs', input: 'use horizontal tabs' },

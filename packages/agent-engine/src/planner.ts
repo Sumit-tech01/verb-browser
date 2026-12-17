@@ -222,7 +222,7 @@ export async function generateStructuredAgentPlan(input: {
             id: 'vp-origin',
             kind: 'url_origin_in',
             expected: input.envelope.permittedOrigins[0] || 'http',
-            required: false,
+            required: true,
           },
         ];
 

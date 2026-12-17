@@ -23,5 +23,7 @@ tests/**/.p4-*
 tests/**/.phase4-*
 tests/**/.p5-*
 tests/**/.phase5-*
+tests/**/.phase6-*
+.recovery/
 tests/**/.verb-bench-models/
 docs/reports/screenshots/

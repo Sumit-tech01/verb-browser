@@ -114,12 +114,13 @@ export function evaluateTaskVerification(input: VerificationInput): AgentVerific
     });
   }
 
+  const executedCount = input.actions.filter(
+    (a) => a.status === 'executed' && a.toolName !== 'finishTask'
+  ).length;
+  const hasEvidence = executedCount > 0 || input.extractedItems.length > 0;
+
   // When no explicit custom predicates exist, require at least one successful real browser action or extraction.
   if (results.length === 0) {
-    const executedCount = input.actions.filter(
-      (a) => a.status === 'executed' && a.toolName !== 'finishTask'
-    ).length;
-    const hasEvidence = executedCount > 0 || input.extractedItems.length > 0;
     return {
       verified: hasEvidence && input.agentProposedCompletion,
       partial: hasEvidence && !input.agentProposedCompletion,
@@ -136,16 +137,19 @@ export function evaluateTaskVerification(input: VerificationInput): AgentVerific
     return def?.required !== false;
   });
 
-  const allRequiredPassed = requiredResults.every((r) => r.passed);
+  const effectiveRequired = requiredResults.length > 0 ? requiredResults : results;
+  const allRequiredPassed = effectiveRequired.every((r) => r.passed) && hasEvidence;
   const anyPassed = results.some((r) => r.passed);
 
   return {
     verified: allRequiredPassed,
     partial: !allRequiredPassed && anyPassed,
-    ambiguous: false,
+    ambiguous: !hasEvidence,
     summary: allRequiredPassed
-      ? `All ${requiredResults.length} verification check(s) passed.`
-      : `${results.filter((r) => r.passed).length}/${results.length} verification check(s) passed.`,
+      ? `All ${effectiveRequired.length} verification check(s) passed.`
+      : !hasEvidence
+        ? 'No browser action or extraction succeeded (task cannot be marked completed).'
+        : `${results.filter((r) => r.passed).length}/${results.length} verification check(s) passed.`,
     results,
   };
 }

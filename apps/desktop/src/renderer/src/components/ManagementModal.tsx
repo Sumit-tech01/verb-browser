@@ -6,6 +6,7 @@ import {
   Layers,
   Lock,
   Settings,
+  ShieldCheck,
   User,
   X,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import { DownloadsPanel } from './panels/DownloadsPanel.js';
 import { ProfilesPanel, SpacesPanel } from './panels/ProfilesSpacesPanel.js';
 import { GeneralSettingsPanel, PrivacyPanel } from './panels/PrivacySettingsPanel.js';
 import { PulsePanel } from './panels/PulsePanel.js';
+import { VerbGuardPanel } from './panels/VerbGuardPanel.js';
 
 interface ManagementModalProps {
   activePanel: Exclude<ActivePanelId, null>;
@@ -34,6 +36,7 @@ const NAV_ITEMS: Array<{
   { id: 'downloads', label: 'Downloads', icon: Download },
   { id: 'profiles', label: 'Profiles', icon: User },
   { id: 'spaces', label: 'Spaces', icon: Layers },
+  { id: 'guard', label: 'Verb Guard', icon: ShieldCheck },
   { id: 'pulse', label: 'Verb Pulse', icon: Activity },
   { id: 'privacy', label: 'Privacy Center', icon: Lock },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -141,6 +144,7 @@ export function ManagementModal({
                 isPrivateWindow={state.isPrivateWindow}
               />
             )}
+            {activePanel === 'guard' && <VerbGuardPanel state={state} />}
             {activePanel === 'pulse' && <PulsePanel state={state} />}
             {activePanel === 'privacy' && <PrivacyPanel state={state} />}
             {activePanel === 'settings' && <GeneralSettingsPanel state={state} />}

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ActivePanelId,
+  AgentCapabilityId,
   AgentSettings,
   AgentSnapshot,
   AgentVerificationPredicate,
@@ -21,11 +22,17 @@ import type {
   HomepageShortcut,
   HistoryEntry,
   IntelligenceTaskMode,
+  ManifestVerifyResult,
   ModelDownloadState,
   ProfileRecord,
   ReaderArticle,
   ReaderSettings,
   SearchEngineId,
+  SecurityAuditEvent,
+  SecurityEventCategory,
+  SecurityGuardSnapshot,
+  SecuritySeverity,
+  SiteAiAccessLevel,
   SitePermissionRecord,
   SummaryLength,
   TabGroupColor,
@@ -327,7 +334,46 @@ export interface VerbBrowserAPI {
   deleteAutopilotTask: (taskId: string) => Promise<AgentSnapshot>;
   clearAutopilotHistory: () => Promise<AgentSnapshot>;
 
+  // Phase 6: Verb Guard, Verb Trust, Verb Audit, Safe Mode & Manifest Verification
+  getSecurityGuardSnapshot: () => Promise<SecurityGuardSnapshot>;
+  setSiteAiPolicy: (input: {
+    origin: string;
+    accessLevel: SiteAiAccessLevel;
+    grantAccountAccess?: boolean;
+    allowFormPrep?: boolean;
+    note?: string;
+  }) => Promise<SecurityGuardSnapshot>;
+  deleteSiteAiPolicy: (origin: string) => Promise<SecurityGuardSnapshot>;
+  setCapabilityRevoked: (
+    capabilityId: AgentCapabilityId,
+    revoked: boolean
+  ) => Promise<SecurityGuardSnapshot>;
+  toggleSafeMode: (enabled: boolean) => Promise<SecurityGuardSnapshot>;
+  triggerEmergencyLockdown: (reason?: string) => Promise<SecurityGuardSnapshot>;
+  clearEmergencyLockdown: () => Promise<SecurityGuardSnapshot>;
+  querySecurityAuditEvents: (filter?: {
+    query?: string;
+    severity?: SecuritySeverity;
+    category?: SecurityEventCategory;
+    taskId?: string;
+    daysBack?: number;
+    limit?: number;
+  }) => Promise<SecurityAuditEvent[]>;
+  exportSecurityAuditLog: (
+    format: 'json' | 'markdown',
+    limit?: number
+  ) => Promise<{ saved: boolean; path?: string }>;
+  clearSecurityAuditLog: () => Promise<{ deleted: number }>;
+  verifyReleaseManifest: (input: {
+    manifestJson: string;
+    publicKeyPem: string;
+    currentVersionCode?: number;
+    expectedPlatform?: 'darwin-x64' | 'darwin-arm64' | 'win32-x64' | 'linux-x64';
+    actualArtifactSha256?: string;
+  }) => Promise<ManifestVerifyResult>;
+
   // Events
+  onGuardSnapshot: (cb: (snap: SecurityGuardSnapshot) => void) => () => void;
   onStateChanged: (cb: (state: BrowserWindowState) => void) => () => void;
   onUiFocus: (
     cb: (
@@ -502,6 +548,26 @@ const api: VerbBrowserAPI = {
     ipcRenderer.invoke('verb:autopilot:export-receipt', { taskId, format }),
   deleteAutopilotTask: (taskId) => ipcRenderer.invoke('verb:autopilot:delete-task', { taskId }),
   clearAutopilotHistory: () => ipcRenderer.invoke('verb:autopilot:clear-history'),
+
+  getSecurityGuardSnapshot: () => ipcRenderer.invoke('verb:guard:snapshot'),
+  setSiteAiPolicy: (input) => ipcRenderer.invoke('verb:guard:site-policy-set', input),
+  deleteSiteAiPolicy: (origin) => ipcRenderer.invoke('verb:guard:site-policy-delete', { origin }),
+  setCapabilityRevoked: (capabilityId, revoked) =>
+    ipcRenderer.invoke('verb:guard:capability-revoke', { capabilityId, revoked }),
+  toggleSafeMode: (enabled) => ipcRenderer.invoke('verb:guard:safe-mode', { enabled }),
+  triggerEmergencyLockdown: (reason) => ipcRenderer.invoke('verb:guard:lockdown', { reason }),
+  clearEmergencyLockdown: () => ipcRenderer.invoke('verb:guard:lockdown-clear'),
+  querySecurityAuditEvents: (filter) => ipcRenderer.invoke('verb:guard:audit-query', filter ?? {}),
+  exportSecurityAuditLog: (format, limit = 250) =>
+    ipcRenderer.invoke('verb:guard:audit-export', { format, limit }),
+  clearSecurityAuditLog: () => ipcRenderer.invoke('verb:guard:audit-clear'),
+  verifyReleaseManifest: (input) => ipcRenderer.invoke('verb:guard:manifest-verify', input),
+
+  onGuardSnapshot: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, snap: SecurityGuardSnapshot) => cb(snap);
+    ipcRenderer.on('verb:guard:snapshot', listener);
+    return () => ipcRenderer.removeListener('verb:guard:snapshot', listener);
+  },
 
   onStateChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, state: BrowserWindowState) => cb(state);

@@ -4,6 +4,8 @@
 **Founder:** Sumit Jagtap  
 **License Model:** Private & Proprietary Source Code (`verb-browser`)  
 
+> **Development environment:** Verb is developed using OpenCode. This is a developer tooling choice only; the shipped product has no runtime dependency on OpenCode, Antigravity, or any founder account.
+
 These rules apply permanently to every human and AI agent working in this repository.
 
 ---

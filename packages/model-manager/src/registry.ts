@@ -208,12 +208,12 @@ export const ModelRegistryManifestSchema = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   license: z.string().min(2).max(80),
   requiredNotice: z.string().min(2).max(240),
-  capabilities: z.array(z.string()).min(1),
-  supportedLanguages: z.array(z.string()).min(1),
+  capabilities: z.array(z.string()).min(1).max(64),
+  supportedLanguages: z.array(z.string()).min(1).max(64),
   recommendedMinRamGB: z.number().positive(),
   recommendedMinDiskGB: z.number().positive(),
   contextLength: z.number().int().min(512),
-  runtimeCompatibility: z.array(z.enum(['embedded', 'ollama'])).min(1),
+  runtimeCompatibility: z.array(z.enum(['embedded', 'ollama'])).min(1).max(4),
   verifiedDate: z.string().min(8).max(20),
 });
 

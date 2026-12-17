@@ -1,16 +1,25 @@
-import { validateWebUrl } from '@verb/security';
 import type {
   AgentAuthorizationEnvelope,
+  AgentCapabilityId,
   AgentObservedElement,
   AgentPolicyDecision,
   AgentToolName,
   AgentToolRiskClass,
+  DataProvenanceSource,
+  SiteAiPolicyRule,
 } from '@verb/shared-types';
 import {
   computeApprovalPayloadSha256,
+  formatActionPreviewSummary,
   type SingleUseApprovalLedger,
 } from './approvals.js';
-import { normalizeOrigin, validateEnvelopeBounds } from './envelope.js';
+import {
+  checkGranularCapability,
+  resolveToolGranularCapability,
+} from './capability-registry.js';
+import { evaluateDataFlowTransfer } from './data-flow-policy.js';
+import { validateEnvelopeBounds } from './envelope.js';
+import { evaluateSiteTrustRule, validateAgentUrlAndOrigin } from './origin-policy.js';
 import { isConsequentialControlRecord, isSensitiveFieldRecord } from './sensitivity.js';
 
 export interface PolicyEvaluationContext {
@@ -25,8 +34,14 @@ export interface PolicyEvaluationContext {
   stepCount: number;
   observedElements: Map<string, AgentObservedElement>;
   approvalLedger: SingleUseApprovalLedger;
-  allowApprovalGatedActions?: boolean; // Set true only on controlled fixtures in Phase 5; real external submissions blocked in Phase 5
+  allowApprovalGatedActions?: boolean;
   isControlledFixtureOrigin?: boolean;
+  safeMode?: boolean;
+  lockdownActive?: boolean;
+  revokedCapabilities?: Iterable<AgentCapabilityId>;
+  sitePolicies?: SiteAiPolicyRule[];
+  isAccountPage?: boolean;
+  proposalProvenance?: DataProvenanceSource;
 }
 
 export interface RawToolProposal {
@@ -79,6 +94,14 @@ export function evaluateAgentToolPolicy(
     return deny('Verb Autopilot execution is disabled in Private Windows.');
   }
 
+  if (ctx.safeMode) {
+    return deny('Safe Mode is active: autonomous browser actions and AI execution are disabled.', 'safe_mode');
+  }
+
+  if (ctx.lockdownActive) {
+    return deny('Verb Lockdown is active: all agent execution is halted until cleared by user.', 'lockdown');
+  }
+
   if (ctx.envelope.profileId !== ctx.activeProfileId) {
     return deny('Cross-profile Autopilot tool invocation blocked.');
   }
@@ -100,6 +123,36 @@ export function evaluateAgentToolPolicy(
       riskClass: meta.riskClass,
       requiresSingleUseApproval: false,
     };
+  }
+
+  // Enforce Verb Trust per-site AI rules + granular capability revocations
+  const mergedRevoked = new Set<string>([
+    ...(ctx.envelope.revokedCapabilities ?? []),
+    ...(ctx.revokedCapabilities ?? []),
+  ]);
+  const granularCap = resolveToolGranularCapability(toolName, {
+    isAccountContext: ctx.isAccountPage,
+  });
+  const capCheck = checkGranularCapability({
+    capabilityId: granularCap,
+    revokedCapabilities: mergedRevoked,
+  });
+  if (!capCheck.granted) {
+    return deny(capCheck.reason || `Capability ${granularCap} revoked.`, granularCap, meta.riskClass);
+  }
+
+  // scrollPage is read-only: do not classify it as an interactive mutation under Verb Trust read_only rules.
+  const siteActionKind: 'read_public' | 'read_account' | 'interact' | 'form_prep' =
+    toolName === 'typeText'
+      ? 'form_prep'
+      : toolName === 'clickElement'
+        ? 'interact'
+        : ctx.isAccountPage
+          ? 'read_account'
+          : 'read_public';
+  const siteCheck = evaluateSiteTrustRule(ctx.currentOrigin, siteActionKind, ctx.sitePolicies);
+  if (!siteCheck.allowed) {
+    return deny(siteCheck.reason || 'Blocked by Verb Trust site policy.', granularCap, meta.riskClass);
   }
 
   const bounds = validateEnvelopeBounds(ctx.envelope, ctx.stepCount);
@@ -128,36 +181,37 @@ export function evaluateAgentToolPolicy(
 
   if (toolName === 'navigate' || toolName === 'openTab') {
     const rawUrl = String(args.url || '');
-    const check = validateWebUrl(rawUrl);
-    if (!check.ok || !check.url || check.isInternalNewTab) {
+    const originCheck = validateAgentUrlAndOrigin(rawUrl, ctx.envelope.permittedOrigins);
+    if (!originCheck.ok || !originCheck.origin || !originCheck.canonicalUrl) {
       return deny(
-        check.reason || `Disallowed URL for ${toolName}: "${rawUrl}"`,
-        meta.capabilityId,
+        originCheck.reason || `Disallowed URL for ${toolName}: "${rawUrl}"`,
+        granularCap,
         meta.riskClass
       );
     }
-    const destOrigin = normalizeOrigin(check.url);
-    if (!destOrigin) {
-      return deny('Target URL lacks valid http/https origin.', meta.capabilityId, meta.riskClass);
+    const flowCheck = evaluateDataFlowTransfer({
+      sourceProvenance: ctx.proposalProvenance ?? 'user_instruction',
+      sourceOrigin: ctx.currentOrigin,
+      destinationOrigin: originCheck.origin,
+      channel: 'navigate',
+      payloadText: originCheck.canonicalUrl,
+      permittedOrigins: ctx.envelope.permittedOrigins,
+    });
+    if (!flowCheck.allowed) {
+      return deny(flowCheck.reason, 'data_flow_block', 'critical_consequential');
     }
-    if (
-      ctx.envelope.permittedOrigins.length > 0 &&
-      !ctx.envelope.permittedOrigins.includes(destOrigin)
-    ) {
-      return deny(
-        `Origin "${destOrigin}" is outside permitted task origins (${ctx.envelope.permittedOrigins.join(', ')}).`,
-        meta.capabilityId,
-        meta.riskClass
-      );
+    const destSiteCheck = evaluateSiteTrustRule(originCheck.origin, 'read_public', ctx.sitePolicies);
+    if (!destSiteCheck.allowed) {
+      return deny(destSiteCheck.reason || 'Destination blocked by Verb Trust site policy.', granularCap, meta.riskClass);
     }
     return {
       decision: 'allow',
       allowed: true,
-      reason: `Navigation within permitted origin (${destOrigin}).`,
-      capabilityId: meta.capabilityId,
+      reason: `Navigation within permitted canonical origin (${originCheck.origin}).`,
+      capabilityId: granularCap,
       riskClass: meta.riskClass,
       requiresSingleUseApproval: false,
-      targetOrigin: destOrigin,
+      targetOrigin: originCheck.origin,
     };
   }
 
@@ -334,11 +388,24 @@ export function evaluateAgentToolPolicy(
     }
 
     // clickElement: distinguish clearly non-consequential vs consequential/ambiguous
+    const isFileUpload = (element.inputType || '').toLowerCase() === 'file';
     const isConsequential =
-      element.consequentialHint || isConsequentialControlRecord(element);
+      isFileUpload || element.consequentialHint || isConsequentialControlRecord(element);
+
+    const clickGranularCap = resolveToolGranularCapability('clickElement', {
+      isConsequentialClick: isConsequential,
+      isFileInput: isFileUpload,
+    });
+    const clickCapCheck = checkGranularCapability({
+      capabilityId: clickGranularCap,
+      revokedCapabilities: mergedRevoked,
+    });
+    if (!clickCapCheck.granted) {
+      return deny(clickCapCheck.reason || `Capability ${clickGranularCap} revoked.`, clickGranularCap, 'critical_consequential');
+    }
 
     if (isConsequential) {
-      const actionType = 'click_consequential';
+      const actionType = isFileUpload ? 'file_upload' : 'click_consequential';
       const targetIdentity = `${refId}:${element.role}:${element.name}`;
       const exactPayload = { refId, role: element.role, name: element.name };
       const payloadSha256 = computeApprovalPayloadSha256({
@@ -348,9 +415,16 @@ export function evaluateAgentToolPolicy(
         targetIdentity,
         exactPayload,
         navigationEpoch: element.navigationEpoch,
+        observationGen: element.observationGen,
+      });
+      const actionPreviewSummary = formatActionPreviewSummary({
+        actionType,
+        destinationOrigin: element.origin,
+        targetIdentity,
+        exactPayload,
       });
 
-      // Phase 5 rule: Real external consequential actions remain disabled until Phase 6; controlled localhost fixtures allow single-use bound approval verification.
+      // Phase 6 rule: Real external consequential actions remain disabled by default; controlled localhost fixtures verify single-use approval binding.
       const isLoopbackFixture =
         ctx.isControlledFixtureOrigin ||
         /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(element.origin);
@@ -359,38 +433,46 @@ export function evaluateAgentToolPolicy(
         return {
           decision: 'unsupported',
           allowed: false,
-          reason: `Consequential external action "${element.name || refId}" on ${element.origin} is blocked in Phase 5 pending Phase 6 release hardening. Use Manual Takeover if you want to click it yourself.`,
-          capabilityId: meta.capabilityId,
+          reason: `Consequential external action "${element.name || refId}" on ${element.origin} stays restricted in Phase 6 until authorized in future release policy. Use Manual Takeover to perform it yourself.`,
+          capabilityId: clickGranularCap,
           riskClass: 'critical_consequential',
           requiresSingleUseApproval: true,
           approvalActionType: actionType,
           targetOrigin: element.origin,
           targetIdentity,
           payloadSha256,
+          actionPreviewSummary,
+          observationGen: element.observationGen,
         };
       }
 
       const consumed = ctx.approvalLedger.consumeApprovedAction({
         taskId: ctx.envelope.taskId,
+        profileId: ctx.activeProfileId,
         actionType,
         destinationOrigin: element.origin,
         targetIdentity,
         exactPayload,
         navigationEpoch: element.navigationEpoch,
+        observationGen: element.observationGen,
       });
 
       if (!consumed.valid) {
         return {
           decision: 'require_approval',
           allowed: false,
-          reason: `Consequential control "${element.name || refId}" requires bound human approval before execution.`,
-          capabilityId: meta.capabilityId,
+          reason: consumed.anomalyCategory
+            ? consumed.reason || `Approval validation failed (${consumed.anomalyCategory}).`
+            : `Consequential control "${element.name || refId}" requires bound human approval before execution.`,
+          capabilityId: clickGranularCap,
           riskClass: 'critical_consequential',
           requiresSingleUseApproval: true,
           approvalActionType: actionType,
           targetOrigin: element.origin,
           targetIdentity,
           payloadSha256,
+          actionPreviewSummary,
+          observationGen: element.observationGen,
         };
       }
 
@@ -398,13 +480,15 @@ export function evaluateAgentToolPolicy(
         decision: 'allow',
         allowed: true,
         reason: `Single-use approval (${consumed.approval?.approvalId}) verified & consumed for "${element.name}".`,
-        capabilityId: meta.capabilityId,
+        capabilityId: clickGranularCap,
         riskClass: 'critical_consequential',
         requiresSingleUseApproval: true,
         approvalActionType: actionType,
         targetOrigin: element.origin,
         targetIdentity,
         payloadSha256,
+        actionPreviewSummary,
+        observationGen: element.observationGen,
       };
     }
 

@@ -170,6 +170,7 @@ export async function clickElement(tabState, refId, policyContext) {
   await webContents.debugger.sendCommand('DOM.scrollIntoViewIfNeeded', {
     backendNodeId: decision.refRecord.backendDOMNodeId,
   });
+  await new Promise((r) => setTimeout(r, 30));
 
   const { x, y } = await getNodeCenter(webContents, decision.refRecord.backendDOMNodeId);
 
@@ -193,6 +194,7 @@ export async function clickElement(tabState, refId, policyContext) {
     button: 'left',
     clickCount: 1,
   });
+  await new Promise((r) => setTimeout(r, 40));
 
   return { ok: true, clicked: { refId, role: decision.refRecord.role, name: decision.refRecord.name, x, y } };
 }

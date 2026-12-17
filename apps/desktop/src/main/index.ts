@@ -5,7 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { AutopilotService } from '@verb/agent-engine';
 import { VerbDatabase } from '@verb/database';
 import { AssistantService, routeAskIntentToAssistant } from '@verb/intelligence';
-import { isTrustedChromeSender, sanitizeUntrustedFilename } from '@verb/security';
+import { formatSecurityAuditMarkdown } from '@verb/permission-engine';
+import {
+  isTrustedChromeSender,
+  sanitizeUntrustedFilename,
+} from '@verb/security';
+import { verifySignedReleaseManifest } from '@verb/security/manifest';
 import { SessionManager } from '@verb/session-manager';
 import {
   AiDiagnosticPromptSchema,
@@ -30,6 +35,14 @@ import {
   AutopilotStartTaskSchema,
   AutopilotTaskIdSchema,
   AutopilotUpdateObjectiveSchema,
+  GuardAuditQuerySchema,
+  GuardDeleteSitePolicySchema,
+  GuardExportAuditSchema,
+  GuardLockdownSchema,
+  GuardRevokeCapabilitySchema,
+  GuardSetSitePolicySchema,
+  GuardToggleSafeModeSchema,
+  GuardVerifyManifestSchema,
   BookmarkCreateSchema,
   BookmarkFolderCreateSchema,
   BookmarkIdSchema,
@@ -178,6 +191,13 @@ function createWindow(
         autopilotService?.handleUserBrowserNavigation(windowCtrl.getActiveProfileId(), tabId, url);
       }
     },
+    onProfileChanged: (nextProfileId) => {
+      void autopilotService?.handleProfileSwitch(nextProfileId);
+    },
+    onTabClosed: (profileId, tabId) => {
+      void autopilotService?.handleTabClosed(profileId, tabId);
+    },
+    onGetGuardState: () => autopilotService?.getGuardState() ?? { safeMode: false, lockdownActive: false },
   });
   controllers.set(ctrl.windowId, ctrl);
   return ctrl;
@@ -273,6 +293,25 @@ function registerApplicationMenu(): void {
         { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => getFocusedController()?.setZoom('in') },
         { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => getFocusedController()?.setZoom('out') },
         { label: 'Reset Zoom', accelerator: 'CmdOrCtrl+0', click: () => getFocusedController()?.setZoom('reset') },
+        { type: 'separator' },
+        {
+          label: 'Verb Guard & Safe Mode',
+          click: () => getFocusedController()?.win.webContents.send('verb:ui-panel', 'guard'),
+        },
+        {
+          label: 'Emergency Agent Lockdown',
+          accelerator: 'CmdOrCtrl+Shift+X',
+          click: () => {
+            const ctrl = getFocusedController();
+            const profId = ctrl?.getActiveProfileId() ?? 'prof-personal';
+            const wsId = ctrl?.getState().activeWorkspace.id ?? 'ws-personal';
+            void autopilotService?.triggerEmergencyLockdown(
+              profId,
+              wsId,
+              'Global shortcut (Cmd/Ctrl+Shift+X) Emergency Lockdown'
+            );
+          },
+        },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -744,6 +783,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:pulse:model-load', async (event, raw) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: local AI model loading is disabled.');
+    }
     const { modelId, provider } = AiModelIdSchema.parse(raw);
     const res = await pulseService.loadModel(ctrl.getActiveProfileId(), modelId, provider);
     return { loadMs: res.loadMs, snapshot: pulseService.getSnapshot(ctrl.getActiveProfileId()) };
@@ -761,6 +803,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:pulse:diag-start', async (event, raw) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: AI diagnostic prompts are disabled.');
+    }
     const input = AiDiagnosticPromptSchema.parse(raw);
     return await pulseService.runDiagnosticPrompt(
       ctrl.getActiveProfileId(),
@@ -857,6 +902,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:intelligence:send', async (event, raw) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: AI chat is disabled while normal browsing stays operational.');
+    }
     const input = AssistantSendMessageSchema.parse(raw);
     return await assistantService.sendMessage(
       ctrl.getActiveProfileId(),
@@ -875,6 +923,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:intelligence:regenerate', async (event, raw) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: AI regeneration is disabled while normal browsing stays operational.');
+    }
     const { conversationId } = AssistantConversationIdSchema.parse(raw);
     return await assistantService.regenerateLastResponse(
       ctrl.getActiveProfileId(),
@@ -884,6 +935,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:intelligence:attach-tabs', async (event, raw) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: automatic webpage context extraction is disabled.');
+    }
     const input = AssistantAttachTabsSchema.parse(raw);
     return await assistantService.attachTabs(
       ctrl.getActiveProfileId(),
@@ -893,6 +947,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:intelligence:attach-selection', async (event) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: webpage selection extraction is disabled.');
+    }
     const activeId = ctrl.getState().activeTabId;
     if (!activeId) {
       throw new Error('No active webpage tab to read selected text from.');
@@ -926,6 +983,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:intelligence:source-refresh', async (event) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: automatic webpage context extraction is disabled.');
+    }
     return await assistantService.refreshStaleSources(
       ctrl.getActiveProfileId(),
       ctrl.isPrivateWindow
@@ -933,6 +993,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('verb:intelligence:lens', async (event, raw) => {
     const ctrl = resolveTrustedController(event);
+    if (autopilotService.getGuardState().safeMode) {
+      throw new Error('Safe Mode is enabled: Verb Lens is disabled.');
+    }
     const input = AssistantLensInvokeSchema.parse(raw);
     ctrl.openIntelligenceSidebar(true);
     return await assistantService.invokeLens(
@@ -1074,6 +1137,147 @@ function registerIpcHandlers(): void {
       ctrl.getState().activeWorkspace.id
     );
   });
+
+  // ---- Phase 6: Verb Guard, Verb Trust, Verb Audit, Safe Mode & Manifest Verification ----
+  const broadcastGuardToAll = () => {
+    for (const c of controllers.values()) {
+      if (c.win.isDestroyed()) continue;
+      c.broadcastState();
+      c.win.webContents.send('verb:guard:snapshot', autopilotService.getSecurityGuardSnapshot(c.getActiveProfileId()));
+    }
+  };
+
+  ipcMain.handle('verb:guard:snapshot', (event) => {
+    const ctrl = resolveTrustedController(event);
+    return autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:guard:site-policy-set', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    if (ctrl.isPrivateWindow) {
+      throw new Error('Site AI Trust rules must be configured in regular profile windows.');
+    }
+    const input = GuardSetSitePolicySchema.parse(raw);
+    const rule = db.upsertSiteAiPolicy({
+      profileId: ctrl.getActiveProfileId(),
+      origin: input.origin,
+      accessLevel: input.accessLevel,
+      grantAccountAccess: input.grantAccountAccess,
+      allowFormPrep: input.allowFormPrep,
+      note: input.note,
+    });
+    autopilotService.recordSecurityAudit({
+      profileId: ctrl.getActiveProfileId(),
+      category: 'policy_deny',
+      severity: 'info',
+      origin: rule.origin,
+      actionCategory: 'trust.site_policy',
+      policyDecision: rule.accessLevel,
+      reason: `User configured Verb Trust rule (${rule.accessLevel}) for ${rule.origin}`,
+    });
+    broadcastGuardToAll();
+    return autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:guard:site-policy-delete', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { origin } = GuardDeleteSitePolicySchema.parse(raw);
+    db.deleteSiteAiPolicy(ctrl.getActiveProfileId(), origin);
+    broadcastGuardToAll();
+    return autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:guard:capability-revoke', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { capabilityId, revoked } = GuardRevokeCapabilitySchema.parse(raw);
+    autopilotService.setCapabilityRevoked(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      capabilityId,
+      revoked
+    );
+    broadcastGuardToAll();
+    return autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:guard:safe-mode', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { enabled } = GuardToggleSafeModeSchema.parse(raw);
+    await autopilotService.setSafeMode(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      enabled
+    );
+    broadcastGuardToAll();
+    return autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:guard:lockdown', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { reason } = GuardLockdownSchema.parse(raw ?? {});
+    await autopilotService.triggerEmergencyLockdown(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id,
+      reason
+    );
+    broadcastGuardToAll();
+    return autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:guard:lockdown-clear', (event) => {
+    const ctrl = resolveTrustedController(event);
+    autopilotService.clearLockdown(
+      ctrl.getActiveProfileId(),
+      ctrl.getState().activeWorkspace.id
+    );
+    broadcastGuardToAll();
+    return autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId());
+  });
+  ipcMain.handle('verb:guard:audit-query', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const q = GuardAuditQuerySchema.parse(raw ?? {});
+    return db.querySecurityAuditEvents(ctrl.getActiveProfileId(), q);
+  });
+  ipcMain.handle('verb:guard:audit-export', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { format, limit } = GuardExportAuditSchema.parse(raw);
+    const events = db.querySecurityAuditEvents(ctrl.getActiveProfileId(), { limit });
+    const content =
+      format === 'json'
+        ? JSON.stringify(events, null, 2)
+        : formatSecurityAuditMarkdown(events);
+    const ext = format === 'json' ? 'json' : 'md';
+    const chosen = await dialog.showSaveDialog(ctrl.win, {
+      defaultPath: `verb-audit-${ctrl.getActiveProfileId()}.${ext}`,
+      filters: [{ name: format === 'json' ? 'JSON' : 'Markdown', extensions: [ext] }],
+    });
+    if (chosen.canceled || !chosen.filePath) return { saved: false };
+    fs.writeFileSync(chosen.filePath, content, 'utf8');
+    return { saved: true, path: chosen.filePath };
+  });
+  ipcMain.handle('verb:guard:audit-clear', (event) => {
+    const ctrl = resolveTrustedController(event);
+    const deleted = db.clearSecurityAuditEvents(ctrl.getActiveProfileId());
+    broadcastGuardToAll();
+    return { deleted };
+  });
+  ipcMain.handle('verb:guard:manifest-verify', (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = GuardVerifyManifestSchema.parse(raw);
+    const parsed = JSON.parse(input.manifestJson);
+    const res = verifySignedReleaseManifest({
+      manifest: parsed,
+      publicKeyPem: input.publicKeyPem,
+      currentVersionCode: input.currentVersionCode,
+      expectedPlatform: input.expectedPlatform,
+      actualArtifactSha256: input.actualArtifactSha256,
+    });
+    autopilotService.setLastManifestCheckResult(res);
+    autopilotService.recordSecurityAudit({
+      profileId: ctrl.getActiveProfileId(),
+      category: 'policy_deny',
+      severity: res.valid ? 'info' : 'high',
+      actionCategory: 'update.manifest_verify',
+      policyDecision: res.valid ? 'valid' : 'rejected',
+      reason: res.reason,
+    });
+    broadcastGuardToAll();
+    return res;
+  });
 }
 
 app.whenReady().then(() => {
@@ -1172,6 +1376,16 @@ app.whenReady().then(() => {
         if (!ctrl.win.isDestroyed() && !ctrl.isPrivateWindow) {
           ctrl.setTabsAgentLocked(tabIds, locked);
         }
+      }
+    },
+    onGuardStateChanged: () => {
+      for (const ctrl of controllers.values()) {
+        if (ctrl.win.isDestroyed()) continue;
+        ctrl.broadcastState();
+        ctrl.win.webContents.send(
+          'verb:guard:snapshot',
+          autopilotService.getSecurityGuardSnapshot(ctrl.getActiveProfileId())
+        );
       }
     },
   });

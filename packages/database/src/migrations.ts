@@ -495,6 +495,49 @@ export const MIGRATIONS: Migration[] = [
       DROP TABLE IF EXISTS agent_tasks;
     `,
   },
+  {
+    version: 5,
+    name: '005_verb_guard_audit',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS site_ai_policies (
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        origin TEXT NOT NULL,
+        access_level TEXT NOT NULL DEFAULT 'scoped_agent',
+        grant_account_access INTEGER NOT NULL DEFAULT 0,
+        allow_form_prep INTEGER NOT NULL DEFAULT 1,
+        note TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, origin)
+      );
+
+      CREATE TABLE IF NOT EXISTS security_audit_events (
+        event_id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        task_id TEXT,
+        category TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        origin TEXT,
+        action_category TEXT NOT NULL,
+        policy_decision TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        verification_result TEXT,
+        approval_status TEXT,
+        automated_response TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_site_ai_policies_profile ON site_ai_policies(profile_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_security_audit_profile_time ON security_audit_events(profile_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_security_audit_task ON security_audit_events(profile_id, task_id);
+    `,
+    downSql: `
+      DROP INDEX IF EXISTS idx_security_audit_task;
+      DROP INDEX IF EXISTS idx_security_audit_profile_time;
+      DROP INDEX IF EXISTS idx_site_ai_policies_profile;
+      DROP TABLE IF EXISTS security_audit_events;
+      DROP TABLE IF EXISTS site_ai_policies;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): number[] {

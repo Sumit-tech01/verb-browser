@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { sanitizeHistoryUrl, validateWebUrl } from '@verb/security';
+import { redactAuditSecrets, sanitizeHistoryUrl, validateWebUrl } from '@verb/security';
 import {
   VERB_NEWTAB_URL,
   type AiCapability,
@@ -39,6 +39,11 @@ import {
   type ModelDownloadState,
   type ModelRegistryEntry,
   type ProfileRecord,
+  type SecurityAuditEvent,
+  type SecurityEventCategory,
+  type SecuritySeverity,
+  type SiteAiAccessLevel,
+  type SiteAiPolicyRule,
   type SitePermissionRecord,
   type SplitViewState,
   type SummaryLength,
@@ -2450,6 +2455,218 @@ export class VerbDatabase {
     return Number(
       this.db
         .prepare('DELETE FROM agent_tasks WHERE profile_id = ? AND updated_at < ?')
+        .run(profileId, cutoff).changes
+    );
+  }
+
+  // ---- Phase 6: Verb Trust (site_ai_policies) & Verb Audit (security_audit_events) ----
+
+  upsertSiteAiPolicy(rule: {
+    profileId: string;
+    origin: string;
+    accessLevel: SiteAiAccessLevel;
+    grantAccountAccess: boolean;
+    allowFormPrep: boolean;
+    note?: string;
+  }): SiteAiPolicyRule {
+    const cleanOrigin = new URL(rule.origin).origin;
+    const now = Date.now();
+    const safeNote = redactAuditSecrets(rule.note ?? '').slice(0, 240);
+    this.db
+      .prepare(
+        `INSERT INTO site_ai_policies (profile_id, origin, access_level, grant_account_access, allow_form_prep, note, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(profile_id, origin) DO UPDATE SET
+           access_level = excluded.access_level,
+           grant_account_access = excluded.grant_account_access,
+           allow_form_prep = excluded.allow_form_prep,
+           note = excluded.note,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        rule.profileId,
+        cleanOrigin,
+        rule.accessLevel,
+        rule.grantAccountAccess ? 1 : 0,
+        rule.allowFormPrep ? 1 : 0,
+        safeNote,
+        now
+      );
+
+    return {
+      profileId: rule.profileId,
+      origin: cleanOrigin,
+      accessLevel: rule.accessLevel,
+      grantAccountAccess: rule.grantAccountAccess,
+      allowFormPrep: rule.allowFormPrep,
+      note: safeNote,
+      updatedAt: now,
+    };
+  }
+
+  listSiteAiPolicies(profileId: string): SiteAiPolicyRule[] {
+    const rows = this.db
+      .prepare('SELECT * FROM site_ai_policies WHERE profile_id = ? ORDER BY updated_at DESC')
+      .all(profileId) as Array<{
+      profile_id: string;
+      origin: string;
+      access_level: SiteAiAccessLevel;
+      grant_account_access: number;
+      allow_form_prep: number;
+      note: string;
+      updated_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      profileId: r.profile_id,
+      origin: r.origin,
+      accessLevel: r.access_level,
+      grantAccountAccess: Boolean(r.grant_account_access),
+      allowFormPrep: Boolean(r.allow_form_prep),
+      note: r.note,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  deleteSiteAiPolicy(profileId: string, origin: string): boolean {
+    let cleanOrigin = origin;
+    try {
+      cleanOrigin = new URL(origin).origin;
+    } catch {
+      // ignore
+    }
+    return (
+      this.db
+        .prepare('DELETE FROM site_ai_policies WHERE profile_id = ? AND origin = ?')
+        .run(profileId, cleanOrigin).changes > 0
+    );
+  }
+
+  insertSecurityAuditEvent(ev: SecurityAuditEvent): void {
+    const redactedReason = redactAuditSecrets(ev.reason).slice(0, 500);
+    this.db
+      .prepare(
+        `INSERT INTO security_audit_events (
+          event_id, profile_id, task_id, category, severity, origin,
+          action_category, policy_decision, reason, verification_result,
+          approval_status, automated_response, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        ev.eventId,
+        ev.profileId,
+        ev.taskId,
+        ev.category,
+        ev.severity,
+        ev.origin,
+        ev.actionCategory,
+        ev.policyDecision,
+        redactedReason,
+        ev.verificationResult,
+        ev.approvalStatus,
+        ev.automatedResponse,
+        ev.createdAt
+      );
+
+    // Enforce hard upper audit cap per profile (keep latest 2,000 events)
+    this.db
+      .prepare(
+        `DELETE FROM security_audit_events
+         WHERE profile_id = ? AND event_id NOT IN (
+           SELECT event_id FROM security_audit_events WHERE profile_id = ? ORDER BY created_at DESC LIMIT 2000
+         )`
+      )
+      .run(ev.profileId, ev.profileId);
+  }
+
+  querySecurityAuditEvents(
+    profileId: string,
+    opts?: {
+      query?: string;
+      severity?: SecuritySeverity;
+      category?: SecurityEventCategory;
+      taskId?: string;
+      daysBack?: number;
+      limit?: number;
+    }
+  ): SecurityAuditEvent[] {
+    const clauses: string[] = ['profile_id = ?'];
+    const params: Array<string | number> = [profileId];
+
+    if (opts?.severity) {
+      clauses.push('severity = ?');
+      params.push(opts.severity);
+    }
+    if (opts?.category) {
+      clauses.push('category = ?');
+      params.push(opts.category);
+    }
+    if (opts?.taskId) {
+      clauses.push('task_id = ?');
+      params.push(opts.taskId);
+    }
+    if (opts?.daysBack && opts.daysBack > 0) {
+      clauses.push('created_at >= ?');
+      params.push(Date.now() - opts.daysBack * 86_400_000);
+    }
+    if (opts?.query && opts.query.trim()) {
+      const q = `%${opts.query.trim()}%`;
+      clauses.push('(reason LIKE ? OR origin LIKE ? OR category LIKE ? OR action_category LIKE ?)');
+      params.push(q, q, q, q);
+    }
+
+    const limit = Math.max(1, Math.min(1000, opts?.limit ?? 150));
+    params.push(limit);
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM security_audit_events WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT ?`
+      )
+      .all(...params) as Array<{
+      event_id: string;
+      profile_id: string;
+      task_id: string | null;
+      category: SecurityEventCategory;
+      severity: SecuritySeverity;
+      origin: string | null;
+      action_category: string;
+      policy_decision: string;
+      reason: string;
+      verification_result: string | null;
+      approval_status: string | null;
+      automated_response: string | null;
+      created_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      eventId: r.event_id,
+      profileId: r.profile_id,
+      taskId: r.task_id,
+      category: r.category,
+      severity: r.severity,
+      origin: r.origin,
+      actionCategory: r.action_category,
+      policyDecision: r.policy_decision,
+      reason: r.reason,
+      verificationResult: r.verification_result,
+      approvalStatus: r.approval_status,
+      automatedResponse: r.automated_response,
+      createdAt: r.created_at,
+    }));
+  }
+
+  clearSecurityAuditEvents(profileId: string): number {
+    return Number(
+      this.db.prepare('DELETE FROM security_audit_events WHERE profile_id = ?').run(profileId).changes
+    );
+  }
+
+  purgeExpiredSecurityAuditEvents(profileId: string, retentionDays: number): number {
+    if (retentionDays <= 0) return 0;
+    const cutoff = Date.now() - retentionDays * 86_400_000;
+    return Number(
+      this.db
+        .prepare('DELETE FROM security_audit_events WHERE profile_id = ? AND created_at < ?')
         .run(profileId, cutoff).changes
     );
   }

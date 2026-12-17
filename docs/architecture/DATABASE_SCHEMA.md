@@ -47,3 +47,14 @@
 - `VerbDatabase.init()` executes `PRAGMA quick_check` before applying migrations or seeding defaults.
 - `VerbDatabase.backupTo(destFilePath)` writes a consistent online SQLite snapshot using `VACUUM INTO '...'` after escaping single quotes, enabling pre-upgrade or user-initiated local backups.
 - `VerbDatabase.runInTransaction(fn)` wraps multi-statement mutations cleanly in `BEGIN IMMEDIATE ... COMMIT` / `ROLLBACK`.
+
+---
+
+## Migration `005_verb_guard_audit` (Phase 6)
+
+| Table | Primary Key | Profile Scoping | Responsibility |
+| :--- | :--- | :--- | :--- |
+| `site_ai_policies` | `(profile_id, origin)` | `profile_id` CASCADE | `Verb Trust` per-site AI rules (`access_level`, `grant_account_access`, `allow_form_prep`, `note`, `updated_at`) |
+| `security_audit_events` | `event_id` | `profile_id` CASCADE | Redacted local security audit log (`task_id`, `category`, `severity`, `origin`, `action_category`, `policy_decision`, `reason`, `verification_result`, `approval_status`, `automated_response`, `created_at`) |
+
+Indexes: `idx_site_ai_policies_profile(profile_id, updated_at DESC)`, `idx_security_audit_profile_time(profile_id, created_at DESC)`, `idx_security_audit_task(profile_id, task_id)`. Both tables roll back cleanly via the paired `downSql`.

@@ -3,15 +3,19 @@ import { buildSearchUrl } from '@verb/intent-engine';
 import {
   evaluateAgentToolPolicy,
   isAuthOrCaptchaLabel,
+  validateAgentRedirectTarget,
   type SingleUseApprovalLedger,
 } from '@verb/permission-engine';
 import type {
   AgentActionLog,
   AgentAuthorizationEnvelope,
+  AgentCapabilityId,
   AgentObservedElement,
   AgentPageObservation,
   AgentToolName,
+  DataProvenanceSource,
   SearchEngineId,
+  SiteAiPolicyRule,
   TabSnapshot,
 } from '@verb/shared-types';
 import { validateToolProposalArgs } from './schemas.js';
@@ -45,6 +49,8 @@ export interface ToolExecutionOutcome {
   targetOrigin?: string;
   targetIdentity?: string;
   payloadSha256?: string;
+  actionPreviewSummary?: string;
+  observationGen?: number;
   finishSummary?: string;
   cancelRequested?: boolean;
   observation?: AgentPageObservation;
@@ -110,6 +116,11 @@ export class BoundedToolExecutor {
     tool: string;
     rawArgs?: Record<string, unknown>;
     signal?: AbortSignal;
+    safeMode?: boolean;
+    lockdownActive?: boolean;
+    revokedCapabilities?: Iterable<AgentCapabilityId>;
+    sitePolicies?: SiteAiPolicyRule[];
+    proposalProvenance?: DataProvenanceSource;
   }): Promise<ToolExecutionOutcome> {
     const started = performance.now();
     const validated = validateToolProposalArgs(input.tool, input.rawArgs);
@@ -186,6 +197,11 @@ export class BoundedToolExecutor {
         stepCount: input.stepNumber - 1,
         observedElements: this.observedElements,
         approvalLedger: this.approvalLedger,
+        safeMode: input.safeMode,
+        lockdownActive: input.lockdownActive,
+        revokedCapabilities: input.revokedCapabilities,
+        sitePolicies: input.sitePolicies,
+        proposalProvenance: input.proposalProvenance,
       }
     );
 
@@ -224,14 +240,48 @@ export class BoundedToolExecutor {
         targetOrigin: decision.targetOrigin ?? currentOrigin ?? undefined,
         targetIdentity: decision.targetIdentity,
         payloadSha256: decision.payloadSha256,
+        actionPreviewSummary: decision.actionPreviewSummary,
+        observationGen: decision.observationGen,
       };
     }
 
-    // TOCTOU safety check for typeText/clickElement against live DOM right before execution
+    // TOCTOU safety check for typeText/clickElement against live DOM & active tab epoch right before execution
     if (
       (validated.tool === 'typeText' || validated.tool === 'clickElement') &&
       this.activeDriverActions
     ) {
+      const latestTabs = this.driver.listTabs(input.activeProfileId);
+      const liveTab = activeTabId ? latestTabs.find((t) => t.id === activeTabId) ?? null : null;
+      if (
+        !liveTab ||
+        liveTab.navigationEpoch !== (activeTab?.navigationEpoch ?? 0) ||
+        !this.driver.isTabVisibleInLayout(liveTab.id)
+      ) {
+        const reason = 'Live TOCTOU check failed: active tab navigated or visibility changed prior to dispatch.';
+        return {
+          log: {
+            actionId: `act-${crypto.randomUUID().slice(0, 8)}`,
+            taskId: input.envelope.taskId,
+            stepNumber: input.stepNumber,
+            toolName: validated.tool,
+            argsRedactedJson: safeArgsPreview,
+            capabilityId: decision.capabilityId,
+            riskClass: 'critical_consequential',
+            policyDecision: 'deny',
+            policyReason: reason,
+            status: 'blocked',
+            tabId: activeTabId,
+            origin: currentOrigin,
+            navigationEpoch: liveTab?.navigationEpoch ?? activeTab?.navigationEpoch ?? null,
+            durationMs: Math.round(performance.now() - started),
+            error: reason,
+            evidenceSummary: reason,
+            executedAt: Date.now(),
+          },
+          ok: false,
+          blockedByPolicy: true,
+        };
+      }
       const refId = String(validated.args.refId);
       const isNowSensitive = await this.activeDriverActions.verifyLiveSensitivity(refId);
       if (isNowSensitive) {
@@ -358,12 +408,25 @@ export class BoundedToolExecutor {
     switch (tool) {
       case 'navigate': {
         const url = String(args.url);
+        const expectedOrigin = new URL(url).origin;
         const tabId = activeTabId || (await this.driver.openTab(url, true));
         if (activeTabId) {
           await this.driver.navigateTab(activeTabId, url);
         }
         this.invalidateObservations();
         const obs = await this.observeCurrentTab(envelope, tabId);
+        if (obs.url.startsWith('http')) {
+          const redirCheck = validateAgentRedirectTarget(
+            expectedOrigin,
+            obs.url,
+            envelope.permittedOrigins
+          );
+          if (!redirCheck.ok) {
+            throw new Error(
+              `Cross-origin redirect blocked: navigated to "${obs.url}" (${redirCheck.reason}).`
+            );
+          }
+        }
         return { evidenceSummary: `Navigated to ${obs.url}`, observation: obs, newTabId: tabId };
       }
       case 'search': {

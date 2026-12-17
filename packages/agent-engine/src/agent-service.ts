@@ -6,7 +6,10 @@ import {
 import type { AiRuntimeManager } from '@verb/ai-runtime';
 import type { VerbDatabase } from '@verb/database';
 import {
+  CAPABILITY_DESCRIPTORS,
   SingleUseApprovalLedger,
+  VerbSentinelMonitor,
+  buildRedactedSecurityAuditEvent,
   createAuthorizationEnvelope,
   expandEnvelopeWithUserApproval,
   normalizeOrigin,
@@ -15,6 +18,7 @@ import type {
   AgentActionLog,
   AgentApprovalRequest,
   AgentAuthorizationEnvelope,
+  AgentCapabilityId,
   AgentExtractedDataItem,
   AgentPageObservation,
   AgentPlan,
@@ -26,6 +30,12 @@ import type {
   AgentTaskState,
   AgentVerificationPredicate,
   AutopilotWorkflowKind,
+  ManifestVerifyResult,
+  SecurityAuditEvent,
+  SecurityEventCategory,
+  SecurityGuardSnapshot,
+  SecurityGuardState,
+  SecuritySeverity,
 } from '@verb/shared-types';
 import {
   buildProofReceipt,
@@ -43,6 +53,7 @@ export interface AutopilotServiceOptions {
   driver: AutopilotBrowserDriver;
   onSnapshotChanged?: (profileId: string, snapshot: AgentSnapshot) => void;
   onLockTabs?: (tabIds: string[], locked: boolean) => void;
+  onGuardStateChanged?: (state: SecurityGuardState) => void;
 }
 
 interface ActiveRunRuntime {
@@ -73,8 +84,226 @@ interface ActiveRunRuntime {
 export class AutopilotService {
   private activeRun: ActiveRunRuntime | null = null;
   private latestSnapshotCache = new Map<string, string>(); // profileId -> latest taskId
+  private readonly sentinel = new VerbSentinelMonitor();
+  private lastManifestSample: ManifestVerifyResult = {
+    valid: false,
+    reason: 'No local release manifest checked yet.',
+  };
 
   constructor(private readonly opts: AutopilotServiceOptions) {}
+
+  getGuardState(): SecurityGuardState {
+    return this.sentinel.getState();
+  }
+
+  getSecurityGuardSnapshot(profileId: string): SecurityGuardSnapshot {
+    const guardState = this.sentinel.getState();
+    const revokedSet = new Set<string>(guardState.revokedCapabilities);
+    const activeCaps = new Set(this.activeRun?.profileId === profileId ? Object.keys(CAPABILITY_DESCRIPTORS) : []);
+
+    return {
+      profileId,
+      guardState,
+      sitePolicies: this.opts.database.listSiteAiPolicies(profileId),
+      auditEvents: this.opts.database.querySecurityAuditEvents(profileId, { limit: 150 }),
+      capabilityDescriptors: Object.values(CAPABILITY_DESCRIPTORS).map((c) => ({
+        id: c.id,
+        label: c.label,
+        risk: c.risk,
+        enabledInTask: activeCaps.has(c.id) && !revokedSet.has(c.id),
+        revoked: revokedSet.has(c.id),
+      })),
+      dependencyAuditSummary: {
+        auditedAt: '2026-12-17',
+        prodAdvisoriesCritical: 0,
+        prodAdvisoriesHigh: 22,
+        note: 'pnpm audit --prod (190 deps): 0 critical, 22 high, 1 moderate. High = 1 zod@3.25.76 advisory GHSA-mrhx-c7xc-m3w5 (mitigated: all Zod arrays in IPC/worker schemas bounded with .max()) + 21 tar@7.5.24 advisories under node-llama-cpp>cmake-js (build-time only; prebuilt binaries used at runtime). 0 GPL/AGPL prod deps.',
+      },
+      manifestCheckSample: this.lastManifestSample,
+    };
+  }
+
+  setLastManifestCheckResult(res: ManifestVerifyResult): void {
+    this.lastManifestSample = res;
+  }
+
+  recordSecurityAudit(input: {
+    profileId: string;
+    taskId?: string | null;
+    category: SecurityEventCategory;
+    severity: SecuritySeverity;
+    origin?: string | null;
+    actionCategory: string;
+    policyDecision: string;
+    reason: string;
+    verificationResult?: string | null;
+    approvalStatus?: string | null;
+    automatedResponse?: string | null;
+  }): SecurityAuditEvent {
+    const ev = buildRedactedSecurityAuditEvent({
+      profileId: input.profileId,
+      taskId: input.taskId ?? null,
+      category: input.category,
+      severity: input.severity,
+      origin: input.origin ?? null,
+      actionCategory: input.actionCategory,
+      policyDecision: input.policyDecision,
+      reason: input.reason,
+      verificationResult: input.verificationResult,
+      approvalStatus: input.approvalStatus,
+      automatedResponse: input.automatedResponse,
+    });
+    this.opts.database.insertSecurityAuditEvent(ev);
+    return ev;
+  }
+
+  async setSafeMode(profileId: string, workspaceId: string, enabled: boolean): Promise<SecurityGuardState> {
+    if (enabled && this.activeRun) {
+      await this.cancelTask(this.activeRun.profileId, this.activeRun.workspaceId, this.activeRun.taskId).catch(() => {});
+    }
+    const next = this.sentinel.setSafeMode(enabled);
+    this.recordSecurityAudit({
+      profileId,
+      category: 'safe_mode',
+      severity: enabled ? 'medium' : 'info',
+      actionCategory: 'guard.safe_mode',
+      policyDecision: enabled ? 'enabled' : 'disabled',
+      reason: enabled
+        ? 'Safe Mode enabled: Autopilot, AI requests, and automatic context extraction halted while normal browsing remains active.'
+        : 'Safe Mode disabled by user.',
+      automatedResponse: enabled ? 'autopilot_disabled' : 'none',
+    });
+    this.opts.onGuardStateChanged?.(next);
+    this.emit(profileId, workspaceId);
+    return next;
+  }
+
+  async triggerEmergencyLockdown(profileId: string, workspaceId: string, reason?: string): Promise<SecurityGuardState> {
+    const finalReason = reason?.trim() || 'Emergency Lockdown triggered by user.';
+    const run = this.activeRun;
+    if (run) {
+      run.envelope.cancelled = true;
+      run.abortController.abort();
+      run.ledger.invalidateTaskApprovals(run.taskId);
+      run.pendingApproval = null;
+      run.pendingProposal = null;
+      this.opts.onLockTabs?.(run.envelope.authorizedTabIds, false);
+      await this.opts.aiRuntime?.cancelRequest().catch(() => {});
+      const curTask = this.opts.database.listAgentTasks(run.profileId, 20).find((t) => t.taskId === run.taskId);
+      if (curTask && !isTerminalAgentState(curTask.state)) {
+        await this.finalizeTask(run, curTask, 'cancelled', `Emergency Lockdown: ${finalReason}`).catch(() => {});
+      }
+      this.activeRun = null;
+    }
+
+    const next = this.sentinel.triggerLockdown(finalReason);
+    this.recordSecurityAudit({
+      profileId,
+      taskId: run?.taskId ?? null,
+      category: 'lockdown',
+      severity: 'critical',
+      actionCategory: 'guard.emergency_lockdown',
+      policyDecision: 'locked_down',
+      reason: finalReason,
+      automatedResponse: 'cancelled_tasks_and_invalidated_approvals',
+    });
+    this.opts.onGuardStateChanged?.(next);
+    this.emit(profileId, workspaceId);
+    return next;
+  }
+
+  clearLockdown(profileId: string, workspaceId: string): SecurityGuardState {
+    const next = this.sentinel.clearLockdown();
+    this.recordSecurityAudit({
+      profileId,
+      category: 'lockdown',
+      severity: 'info',
+      actionCategory: 'guard.clear_lockdown',
+      policyDecision: 'cleared',
+      reason: 'User cleared emergency agent lockdown.',
+      automatedResponse: 'none',
+    });
+    this.opts.onGuardStateChanged?.(next);
+    this.emit(profileId, workspaceId);
+    return next;
+  }
+
+  setCapabilityRevoked(
+    profileId: string,
+    workspaceId: string,
+    capabilityId: AgentCapabilityId,
+    revoked: boolean
+  ): SecurityGuardState {
+    const next = this.sentinel.setCapabilityRevoked(capabilityId, revoked);
+    if (revoked && this.activeRun?.profileId === profileId) {
+      const revList = new Set(this.activeRun.envelope.revokedCapabilities ?? []);
+      revList.add(capabilityId);
+      this.activeRun.envelope.revokedCapabilities = Array.from(revList);
+    }
+    this.recordSecurityAudit({
+      profileId,
+      taskId: this.activeRun?.taskId ?? null,
+      category: 'policy_deny',
+      severity: revoked ? 'medium' : 'info',
+      actionCategory: `capability.${capabilityId}`,
+      policyDecision: revoked ? 'revoked' : 'restored',
+      reason: revoked
+        ? `User revoked capability "${capabilityId}".`
+        : `User restored capability "${capabilityId}".`,
+      automatedResponse: revoked ? 'capability_revoked' : 'none',
+    });
+    this.opts.onGuardStateChanged?.(next);
+    this.emit(profileId, workspaceId);
+    return next;
+  }
+
+  async handleProfileSwitch(newProfileId: string): Promise<void> {
+    const run = this.activeRun;
+    if (!run || run.profileId === newProfileId) return;
+    run.ledger.invalidateProfileApprovals(run.profileId);
+    run.pendingApproval = null;
+    run.pendingProposal = null;
+    run.abortController.abort();
+    await this.opts.aiRuntime?.cancelRequest().catch(() => {});
+    const task = this.opts.database.listAgentTasks(run.profileId, 20).find((t) => t.taskId === run.taskId);
+    if (task && !isTerminalAgentState(task.state)) {
+      this.updateTaskState(task, 'paused', {
+        currentActionLabel: 'Paused on profile switch',
+        statusMessage: 'Profile switched: invalidated approvals & paused task cleanly.',
+      });
+    }
+    this.recordSecurityAudit({
+      profileId: run.profileId,
+      taskId: run.taskId,
+      category: 'profile_mismatch',
+      severity: 'high',
+      actionCategory: 'profile.switch',
+      policyDecision: 'pause_and_invalidate',
+      reason: `Active profile switched to "${newProfileId}"; invalidated approvals and paused "${run.taskId}".`,
+      automatedResponse: 'paused_and_invalidated',
+    });
+    this.activeRun = null;
+  }
+
+  async handleTabClosed(profileId: string, tabId: string): Promise<void> {
+    const run = this.activeRun;
+    if (!run || run.profileId !== profileId) return;
+    const task = this.opts.database.listAgentTasks(profileId, 20).find((t) => t.taskId === run.taskId);
+    if (!task || isTerminalAgentState(task.state)) return;
+    if (task.currentTabId === tabId) {
+      run.abortController.abort();
+      run.executor.invalidateObservations();
+      run.ledger.invalidateTaskApprovals(run.taskId);
+      run.pendingApproval = null;
+      run.pendingProposal = null;
+      this.updateTaskState(task, 'paused', {
+        currentActionLabel: 'Active agent tab closed',
+        statusMessage: 'Active agent tab was closed by user. Task paused safely without silent retry.',
+      });
+      this.recordEvent(run, 'paused', `Tab ${tabId} closed; paused cleanly and invalidated approvals.`);
+      this.emit(profileId, run.workspaceId);
+    }
+  }
 
   getSnapshot(profileId: string, workspaceId: string, isPrivateWindow: boolean): AgentSnapshot {
     const settings = this.opts.database.getAgentSettings(profileId);
@@ -249,6 +478,13 @@ export class AutopilotService {
   ): Promise<AgentSnapshot> {
     if (isPrivateWindow) {
       throw new Error('Verb Autopilot is disabled in Private Windows to protect privacy boundaries.');
+    }
+    const guard = this.sentinel.getState();
+    if (guard.safeMode) {
+      throw new Error('Safe Mode is enabled: autonomous Autopilot execution is blocked.');
+    }
+    if (guard.lockdownActive) {
+      throw new Error(`Verb Lockdown is active (${guard.lockdownReason || 'clear lockdown in Verb Guard'}).`);
     }
     const agentSettings = this.opts.database.getAgentSettings(profileId);
     if (!agentSettings.autopilotEnabled) {
@@ -539,6 +775,12 @@ export class AutopilotService {
     this.emit(profileId, workspaceId);
 
     // Execute the exact pending approved action right away
+    const guardState = this.sentinel.getState();
+    if (guardState.safeMode || guardState.lockdownActive) {
+      run.ledger.invalidateTaskApprovals(run.taskId);
+      run.pendingProposal = null;
+      return await this.finalizeTask(run, task, 'cancelled', 'Cancelled by active Safe Mode / Lockdown.');
+    }
     const pending = run.pendingProposal;
     run.pendingProposal = null;
     if (pending) {
@@ -550,6 +792,10 @@ export class AutopilotService {
         tool: pending.tool,
         rawArgs: pending.args,
         signal: run.abortController.signal,
+        safeMode: guardState.safeMode,
+        lockdownActive: guardState.lockdownActive,
+        revokedCapabilities: guardState.revokedCapabilities,
+        sitePolicies: this.opts.database.listSiteAiPolicies(run.profileId),
       });
       this.persistOutcome(run, outcome);
       task = this.updateTaskState(task, 'verifying', {
@@ -804,6 +1050,12 @@ export class AutopilotService {
         return;
       }
 
+      const guardPre = this.sentinel.getState();
+      if (guardPre.safeMode || guardPre.lockdownActive) {
+        await this.finalizeTask(run, task, 'cancelled', 'Stopped by Verb Safe Mode / Lockdown.');
+        return;
+      }
+
       // 1. Observe page if not yet observed in current cycle
       if (!run.executor.getLatestObservation()) {
         task = this.updateTaskState(task, 'observing', {
@@ -820,6 +1072,10 @@ export class AutopilotService {
           tool: 'observePage',
           rawArgs: {},
           signal: run.abortController.signal,
+          safeMode: guardPre.safeMode,
+          lockdownActive: guardPre.lockdownActive,
+          revokedCapabilities: guardPre.revokedCapabilities,
+          sitePolicies: this.opts.database.listSiteAiPolicies(run.profileId),
         });
         this.persistOutcome(run, obsOutcome);
         task = this.updateTaskState(task, 'running', {
@@ -836,6 +1092,15 @@ export class AutopilotService {
           });
           this.recordEvent(run, 'paused', 'Paused automatically at authentication/CAPTCHA page');
           this.emit(run.profileId, run.workspaceId);
+          return;
+        }
+
+        if (obsOutcome.blockedByPolicy) {
+          this.recordEvent(run, 'running', `Observation blocked by Verb Guard: ${obsOutcome.log.policyReason}`);
+          task = this.updateTaskState(task, 'verifying', {
+            statusMessage: obsOutcome.log.policyReason,
+          });
+          await this.verifyAndFinish(run, task);
           return;
         }
       }
@@ -879,6 +1144,7 @@ export class AutopilotService {
       if (process.env.VERB_AGENT_DEBUG === '1') {
         console.error(`[autopilot] step=${task.stepCount + 1} tool=${nextStep.tool} args=${JSON.stringify(nextStep.args)}`);
       }
+      const guardMid = this.sentinel.getState();
       const outcome = await run.executor.executeToolCall({
         envelope: run.envelope,
         isPrivateWindow: false,
@@ -887,9 +1153,25 @@ export class AutopilotService {
         tool: nextStep.tool,
         rawArgs: nextStep.args,
         signal: run.abortController.signal,
+        safeMode: guardMid.safeMode,
+        lockdownActive: guardMid.lockdownActive,
+        revokedCapabilities: guardMid.revokedCapabilities,
+        sitePolicies: this.opts.database.listSiteAiPolicies(run.profileId),
+        proposalProvenance: nextStep.source === 'local_ai' ? 'model_output' : 'user_instruction',
       });
       run.isInternalNavigation = false;
       this.persistOutcome(run, outcome);
+
+      const postGuard = this.sentinel.getState();
+      if (postGuard.lockdownActive) {
+        await this.finalizeTask(
+          run,
+          this.loadTaskOrThrow(run.profileId, run.taskId),
+          'cancelled',
+          postGuard.lockdownReason || 'Verb Sentinel entered emergency lockdown.'
+        );
+        return;
+      }
 
       task = this.loadTaskOrThrow(run.profileId, run.taskId);
       if (isTerminalAgentState(task.state)) return;
@@ -911,12 +1193,14 @@ export class AutopilotService {
         const elem = obs?.elements.find((e) => e.refId === refId);
         const approval = run.ledger.createApprovalRequest({
           taskId: run.taskId,
+          profileId: run.profileId,
           actionType: outcome.approvalActionType || 'click_consequential',
           toolName: nextStep.tool,
           destinationOrigin: outcome.targetOrigin || obs?.origin || 'unknown',
           targetIdentity: outcome.targetIdentity || `${refId}:${elem?.name || nextStep.tool}`,
           exactPayload: elem ? { refId, role: elem.role, name: elem.name } : nextStep.args,
           navigationEpoch: obs?.navigationEpoch ?? 0,
+          observationGen: obs?.observationGen,
           reason: outcome.log.policyReason,
         });
         this.opts.database.upsertAgentApproval(run.profileId, approval);
@@ -996,6 +1280,56 @@ export class AutopilotService {
   private persistOutcome(run: ActiveRunRuntime, outcome: Awaited<ReturnType<BoundedToolExecutor['executeToolCall']>>): void {
     run.actions.push(outcome.log);
     this.opts.database.insertAgentAction(run.profileId, outcome.log);
+
+    if (outcome.ok && !outcome.requiresManualTakeover) {
+      this.sentinel.recordAllowedAction();
+    } else {
+      let category: SecurityEventCategory = 'policy_deny';
+      let severity: SecuritySeverity = 'medium';
+      if (outcome.requiresApproval) {
+        category = 'consequential_gate';
+        severity = 'high';
+      } else if (outcome.requiresManualTakeover || outcome.log.policyDecision === 'require_manual_takeover') {
+        category = 'sensitive_field';
+        severity = 'high';
+      } else if (outcome.log.policyReason.includes('outside permitted task origins') || outcome.log.policyReason.includes('loopback') || outcome.log.policyReason.includes('redirect')) {
+        category = 'origin_violation';
+        severity = 'high';
+      } else if (outcome.log.policyReason.includes('Stale') || outcome.log.policyReason.includes('TOCTOU')) {
+        category = 'stale_ref';
+        severity = 'high';
+      } else if (outcome.log.policyReason.includes('Data-flow')) {
+        category = 'data_flow_block';
+        severity = 'high';
+      } else if (outcome.log.policyReason.includes('replay')) {
+        category = 'approval_replay';
+        severity = 'critical';
+      }
+
+      const capId = (Object.keys(CAPABILITY_DESCRIPTORS).includes(outcome.log.capabilityId)
+        ? outcome.log.capabilityId
+        : undefined) as AgentCapabilityId | undefined;
+      const esc =
+        outcome.requiresApproval || outcome.log.policyDecision === 'unsupported'
+          ? { escalation: 'none', reason: null }
+          : this.sentinel.recordSignal({ category, severity, capabilityId: capId });
+
+      this.recordSecurityAudit({
+        profileId: run.profileId,
+        taskId: run.taskId,
+        category,
+        severity,
+        origin: outcome.log.origin,
+        actionCategory: outcome.log.capabilityId,
+        policyDecision: outcome.log.policyDecision,
+        reason: outcome.log.policyReason,
+        approvalStatus: outcome.requiresApproval ? 'pending' : null,
+        automatedResponse: esc.escalation === 'none' ? 'none' : `${esc.escalation}: ${esc.reason || ''}`,
+      });
+      if (esc.escalation !== 'none') {
+        this.opts.onGuardStateChanged?.(this.sentinel.getState());
+      }
+    }
 
     if (outcome.observation) {
       this.opts.database.insertAgentObservationSummary(run.profileId, run.taskId, outcome.observation);

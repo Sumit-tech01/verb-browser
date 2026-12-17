@@ -296,3 +296,10 @@ export function isBasicTrackerDomain(rawUrl: string): boolean {
   }
 }
 
+export function redactAuditSecrets(text: string): string {
+  return String(text || '')
+    .replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._\-+/=]{8,}/gi, '$1 [REDACTED]')
+    .replace(/\b(ghp|gho|sk|pk|xox[abp])_[A-Za-z0-9]{10,}/g, '$1_[REDACTED]')
+    .replace(/(password|passcode|otp|token|secret|cvv|cookie)\s*[:=]\s*[^\s,;]{2,}/gi, '$1=[REDACTED]');
+}
+

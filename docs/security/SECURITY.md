@@ -1,6 +1,6 @@
 # Security & Privacy Architecture — Verb.
 
-**Version:** 0.5 (Phase 5 Implemented)  
+**Version:** 0.6 (Phase 6 Implemented)  
 **Date:** 2026-12-17  
 **Status:** Release-Blocking Engineering Baseline  
 
@@ -55,7 +55,7 @@ Every `BrowserWindow` and `WebContentsView` MUST enforce:
 
 ## 5. Phase 1 Implemented Security Baseline (`@verb/security`, `@verb/session-manager`, `apps/desktop`)
 - All IPC handlers validate sender identity (`isTrustedChromeSender` checking `webContents.id`, `mainFrame`, and trusted origin) and parse inputs with strict Zod schemas from `@verb/shared-types`.
-- Autonomous agent execution (`webContents.debugger` / CDP automation) is **disabled** in `apps/desktop` during Phase 1 until Phase 5–6 permission and receipt verification systems are complete.
+- Autonomous agent execution (`webContents.debugger` / CDP automation) was disabled in Phase 1 and is now enabled behind the Phase 5–6 permission, approval, sentinel, and receipt verification layers described below.
 - `SessionManager` enforces per-partition permissions, auto-denies `usb`/`hid`/`serial`/`midi`/`openExternal`, prompts explicitly for `media`/`geolocation`/`notifications`, and clears ephemeral private session storage/cache on window disposal.
 
 ---
@@ -84,3 +84,14 @@ Every `BrowserWindow` and `WebContentsView` MUST enforce:
 ## 9. Phase 5 Implemented Controls (`@verb/permission-engine`, `@verb/agent-tools`, `@verb/task-verification`, `@verb/agent-engine`)
 - **Opaque CDP Grounding (Zero LLM `Runtime.evaluate`):** `@verb/agent-tools` reads visible active-tab AX/DOM trees via Electron `webContents.debugger` (`observePageViaCdp`) and exposes only opaque `refId` tokens (`e1`, ...) bound to `(profileId, tabId, origin, frameId, navigationEpoch, observationGen)`. Live pre-action DOM sensitivity re-verification (`verifyLiveElementSensitivity`) defeats TOCTOU attribute swaps.
 - **Independent `Verb Guard` Policy & Single-Use Approvals:** `evaluateAgentToolPolicy` enforces task origin allowlists, hard-blocks password/OTP/card inputs (`require_manual_takeover`), pauses fixture submissions with single-use `(actionType, destinationOrigin, targetIdentity, exactPayload, navigationEpoch, payloadSha256)` tokens, blocks Private Windows, and keeps real external consequential actions `unsupported` until Phase 6 review. See [Phase 5 Threat Model](./PHASE5_THREAT_MODEL.md), [Phase 5 Security Review](./PHASE5_SECURITY_REVIEW.md), and [Agent Prompt-Injection Tests](./AGENT_PROMPT_INJECTION_TESTS.md).
+
+---
+
+## 10. Phase 6 Implemented Controls (`@verb/permission-engine`, `@verb/security`, `@verb/agent-engine`, `@verb/database`, `apps/desktop`)
+- **Independent Verb Guard v0.6 Policy Chain:** Every agent tool dispatch traverses Safe Mode, Emergency Lockdown, Private Window, profile isolation, granular capability revocation (`12` task-scoped capabilities), `Verb Trust` per-site rules, authorization envelope bounds, canonical origin firewall (credentials-in-URL, trailing dot, punycode, private LAN IPv4/IPv6, `file:`/`javascript:`/`data:`), data-flow/provenance checks, live sensitivity classification, TOCTOU preconditions, and single-use `(actionType, destinationOrigin, targetIdentity, exactPayload, navigationEpoch, observationGen, payloadSha256, approvalNonce, expiresAt)` approvals.
+- **Automatic Sentinel Escalation & Zero-LLM Kill Switch:** `VerbSentinelMonitor` escalates approval replay/tamper to immediate lockdown, worker failure or sensitive-field/profile-mismatch to pause, 3 stale refs/TOCTOU blocks to pause, and policy denials to capability revocation (3) then lockdown (5). `Cmd/Ctrl+Shift+X` cancels active tasks/streams, clears approvals, records a redacted critical audit event, and blocks new agent work until cleared.
+- **Redacted Local Audit & Verb Trust:** Migration `v5` adds `site_ai_policies` and `security_audit_events`; audit reasons redact Bearer tokens, cookies, passwords, and secret query values. The audit is an application-level SQLite log, not a hardware-sealed OS forensic log.
+- **Safe Mode Completeness:** Safe Mode keeps traditional browsing fully operational while blocking all AI inference/extraction IPC routes (`model-load`, `diag-start`, `send`, `regenerate`, `attach-tabs`, `attach-selection`, `source-refresh`, `lens`), verified live in `phase6-e2e.mjs`.
+- **Signed Release Manifest Verifier:** `@verb/security` verifies Ed25519-signed release manifests (`crypto.verify`) with canonical payload, SHA-256 artifact binding, rollback/downgrade rejection, platform matching, and HTTPS-only URLs. This is an update-integrity foundation, not OS code signing (macOS Gatekeeper/Windows SmartScreen still require paid certificates) and auto-update remains disabled.
+- **Real External Consequential Actions Remain Locked:** Controlled fixture workflows exercise single-use bound approvals; live external non-loopback email/send/post/submit/delete/settings mutations remain `unsupported` pending a future release approval design.
+- **Audit & Threat Documentation:** See [Verification Report](../reports/PHASE6_REPORT.md), [Phase 6 Threat Model](./PHASE6_THREAT_MODEL.md), [Phase 6 Security Review](./PHASE6_SECURITY_REVIEW.md), [Approval Security](./APPROVAL_SECURITY.md), [Capability Model](./CAPABILITY_MODEL.md), [Data-Flow Policy](./DATA_FLOW_POLICY.md), [Incident Response](./INCIDENT_RESPONSE.md), [Prompt-Injection Evaluation](./PROMPT_INJECTION_EVALUATION.md), [IPC Audit](./IPC_AUDIT.md), [Dependency Audit](./DEPENDENCY_AUDIT.md), and [Secure Update Design](./SECURE_UPDATE_DESIGN.md).

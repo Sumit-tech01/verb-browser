@@ -60,6 +60,9 @@ export interface WindowControllerOptions {
     intent: Extract<IntentResult, { kind: 'act' }>
   ) => Promise<void>;
   onTabNavigated?: (ctrl: BrowserWindowController, tabId: string, url: string) => void;
+  onProfileChanged?: (nextProfileId: string) => void;
+  onTabClosed?: (profileId: string, tabId: string) => void;
+  onGetGuardState?: () => { safeMode: boolean; lockdownActive: boolean };
 }
 
 export class BrowserWindowController {
@@ -506,10 +509,14 @@ export class BrowserWindowController {
       workspaces.find((w) => w.id === this.activeWorkspace.id) ?? workspaces[0]!;
     this.activeWorkspace = refreshedWs;
 
+    const guard = this.opts.onGetGuardState?.() ?? { safeMode: false, lockdownActive: false };
+
     return {
       windowId: this.windowId,
       isPrivateWindow: this.isPrivateWindow,
       isFullscreen: this.isHtmlFullscreen || this.win.isFullScreen(),
+      safeMode: guard.safeMode,
+      lockdownActive: guard.lockdownActive,
       activeProfile: this.activeProfile,
       profiles,
       activeWorkspace: refreshedWs,
@@ -613,6 +620,7 @@ export class BrowserWindowController {
 
     const { closed } = this.tabManager.closeTab(tabId);
     if (!closed) return;
+    this.opts.onTabClosed?.(this.activeProfile.id, tabId);
     if (this.tabManager.listTabs().length === 0) {
       this.createTab({ url: VERB_NEWTAB_URL, isPrivate: this.isPrivateWindow });
       return;
@@ -694,6 +702,7 @@ export class BrowserWindowController {
     this.closeReaderMode();
     this.closeSplitView();
     this.tabManager.disposeAll();
+    this.opts.onProfileChanged?.(target.id);
 
     this.activeProfile = target;
     const workspaces = this.opts.db.listWorkspaces(target.id);
@@ -960,6 +969,12 @@ export class BrowserWindowController {
     }
 
     if (result.kind === 'ask') {
+      if (this.opts.onGetGuardState?.().safeMode) {
+        return {
+          kind: 'act_unavailable',
+          message: 'Safe Mode is enabled: AI queries are disabled while normal browsing remains active.',
+        };
+      }
       if (this.opts.onAskIntent) {
         await this.opts.onAskIntent(this, result, tabId);
       }
@@ -971,6 +986,19 @@ export class BrowserWindowController {
         return {
           kind: 'act_unavailable',
           message: 'Verb Autopilot is disabled in Private Windows to protect session boundaries.',
+        };
+      }
+      const guard = this.opts.onGetGuardState?.();
+      if (guard?.safeMode) {
+        return {
+          kind: 'act_unavailable',
+          message: 'Safe Mode is enabled: Verb Autopilot is disabled.',
+        };
+      }
+      if (guard?.lockdownActive) {
+        return {
+          kind: 'act_unavailable',
+          message: 'Verb Lockdown is active: clear lockdown in Verb Guard before running Autopilot.',
         };
       }
       if (this.opts.onActIntent) {

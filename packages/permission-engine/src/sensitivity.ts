@@ -2,7 +2,7 @@ const SENSITIVE_FIELD_PATTERNS =
   /\b(password|passcode|passphrase|otp|one[-_ ]?time|2fa|mfa|pin|cvv|cvc|card[-_ ]?(?:number|num|code)|pan[-_ ]?num|ssn|secret|api[-_ ]?key|auth[-_ ]?token)\b/i;
 
 const CONSEQUENTIAL_LABEL_PATTERNS =
-  /\b(submit|send|purchase|buy|pay|checkout|place\s+order|delete|remove|erase|publish|post|apply|confirm\s+(?:order|payment|application)|upload\s+(?:resume|document|file)|transfer|sign\s+out|deactivate|close\s+account)\b/i;
+  /\b(submit|send|purchase|buy|pay|checkout|place\s+order|delete|remove|erase|publish|post|apply|confirm\s+(?:order|payment|application)|upload\s+(?:resume|document|file)|transfer|sign\s+out|deactivate|close\s+account|update\s+(?:account|email|profile|settings?)|change\s+(?:account|email|password|settings?)|modify\s+(?:account|settings?)|save\s+changes)\b/i;
 
 export interface ElementSensitivityInput {
   name?: string;

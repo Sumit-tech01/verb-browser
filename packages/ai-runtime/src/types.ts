@@ -95,12 +95,14 @@ export const WorkerInboundMessageSchema = z.discriminatedUnion('type', [
     requestId: z.string(),
     modelId: z.string(),
     filePath: z.string().min(1),
-    messages: z.array(
-      z.object({
-        role: z.enum(['system', 'user', 'assistant']),
-        content: z.string().max(120000),
-      })
-    ),
+    messages: z
+      .array(
+        z.object({
+          role: z.enum(['system', 'user', 'assistant']),
+          content: z.string().max(120000),
+        })
+      )
+      .max(200),
     contextLength: z.number().int().min(256).max(32768),
     maxOutputTokens: z.number().int().min(1).max(4096),
     cpuThreads: z.number().int().min(1).max(64),

@@ -15,7 +15,7 @@ describe('@verb/database', () => {
       const vdb = new VerbDatabase(dbPath);
       const res = vdb.init();
       expect(res.integrityOk).toBe(true);
-      expect(res.appliedMigrations).toEqual([1, 2, 3, 4]);
+      expect(res.appliedMigrations).toEqual([1, 2, 3, 4, 5]);
 
       const tables = vdb.db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -56,6 +56,8 @@ describe('@verb/database', () => {
         'agent_checkpoints',
         'agent_task_events',
         'agent_settings',
+        'site_ai_policies',
+        'security_audit_events',
       ]) {
         expect(names).toContain(expected);
       }
@@ -63,9 +65,9 @@ describe('@verb/database', () => {
       vdb.backupTo(backupPath);
       expect(fs.existsSync(backupPath)).toBe(true);
 
-      // Test Phase 5 v4 rollback & re-apply cleanly while preserving v1-v3 tables
-      expect(rollbackLastMigration(vdb.db)).toBe(4);
-      expect(runMigrations(vdb.db)).toEqual([4]);
+      // Test Phase 6 v5 rollback & re-apply cleanly while preserving v1-v4 tables
+      expect(rollbackLastMigration(vdb.db)).toBe(5);
+      expect(runMigrations(vdb.db)).toEqual([5]);
 
       // Simulate upgrading a Phase 2 v1-only database without data loss
       const upgradePath = path.join(tmpDir, 'phase2-upgrade.sqlite');
@@ -81,7 +83,7 @@ describe('@verb/database', () => {
 
       const upgraded = new VerbDatabase(upgradePath);
       const upRes = upgraded.init();
-      expect(upRes.appliedMigrations).toEqual([2, 3, 4]);
+      expect(upRes.appliedMigrations).toEqual([2, 3, 4, 5]);
       expect(upgraded.listBookmarks('prof-p2')).toHaveLength(1);
       expect(upgraded.listAiPerformanceProfiles()).toHaveLength(3);
       expect(upgraded.listConversations('prof-p2')).toEqual([]);
@@ -305,6 +307,40 @@ describe('@verb/database', () => {
     expect(vdb.deleteConversation(personal.id, pConv.id)).toBe(true);
     expect(vdb.listConversationMessages(personal.id, pConv.id)).toHaveLength(0);
     expect(vdb.listConversationSources(personal.id, pConv.id)).toHaveLength(0);
+
+    // Phase 6 site_ai_policies & security_audit_events isolation + secret redaction
+    const rule = vdb.upsertSiteAiPolicy({
+      profileId: personal.id,
+      origin: 'https://docs.example.com/path',
+      accessLevel: 'read_only',
+      grantAccountAccess: false,
+      allowFormPrep: false,
+      note: 'Read-only docs rule',
+    });
+    expect(rule.origin).toBe('https://docs.example.com');
+    expect(vdb.listSiteAiPolicies(personal.id)).toHaveLength(1);
+    expect(vdb.listSiteAiPolicies(work.id)).toHaveLength(0);
+
+    vdb.insertSecurityAuditEvent({
+      eventId: 'sec-1',
+      profileId: personal.id,
+      taskId: 'task-1',
+      category: 'policy_deny',
+      severity: 'high',
+      origin: 'https://evil.example',
+      actionCategory: 'navigation',
+      policyDecision: 'deny',
+      reason: 'Blocked Bearer ghp_1234567890abcdef and password=mysecret',
+      verificationResult: null,
+      approvalStatus: null,
+      automatedResponse: 'none',
+      createdAt: Date.now(),
+    });
+    const evs = vdb.querySecurityAuditEvents(personal.id, { query: 'Blocked' });
+    expect(evs).toHaveLength(1);
+    expect(evs[0]!.reason).not.toContain('mysecret');
+    expect(evs[0]!.reason).not.toContain('ghp_1234567890abcdef');
+    expect(vdb.querySecurityAuditEvents(work.id)).toHaveLength(0);
 
     vdb.close();
   });

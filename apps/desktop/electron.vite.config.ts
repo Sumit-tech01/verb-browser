@@ -29,6 +29,7 @@ export default defineConfig({
     ],
     build: {
       rollupOptions: {
+        external: ['canvas'],
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
           'ai-worker': resolve(__dirname, 'src/worker/ai-worker.ts'),
