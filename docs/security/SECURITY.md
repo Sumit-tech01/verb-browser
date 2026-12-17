@@ -1,7 +1,7 @@
 # Security & Privacy Architecture — Verb.
 
-**Version:** 0.3 (Phase 3 Implemented)  
-**Date:** 2026-12-16  
+**Version:** 0.4 (Phase 4 Implemented)  
+**Date:** 2026-12-17  
 **Status:** Release-Blocking Engineering Baseline  
 
 ---
@@ -71,3 +71,10 @@ Every `BrowserWindow` and `WebContentsView` MUST enforce:
 ## 7. Phase 3 Implemented Controls (`@verb/model-manager`, `@verb/ai-runtime`, Verb Pulse)
 - **Verified HTTPS Model Downloads:** Only curated Hugging Face HTTPS origins + allowlisted CDN redirect hosts are permitted; partial files require exact `downloadSizeBytes`, 4-byte `GGUF` magic bytes, and full streaming SHA-256 digest verification before atomic installation, with symlink and path-traversal defenses (`lstatSync` + `sanitizeUntrustedFilename`).
 - **Process & Endpoint Isolation:** Embedded `node-llama-cpp` inference runs exclusively inside an Electron `UtilityProcess` (`ai-worker.js`) with Zod-validated messaging; `OllamaProvider` blocks non-loopback endpoints (`UNTRUSTED_ENDPOINT`); Private Windows disable AI settings mutations and diagnostic prompts; structured browser action outputs remain strictly `proposalOnly: true`. See [Phase 3 Security Review](./PHASE3_SECURITY_REVIEW.md).
+
+---
+
+## 8. Phase 4 Implemented Controls (`@verb/context-engine`, `@verb/intelligence`, `SafeMarkdown`)
+- **Fixed-Purpose DOM Extraction (Zero LLM JS Execution):** Only application-owned constants (`SAFE_PAGE_CONTEXT_SCRIPT`, `SAFE_SELECTION_SCRIPT`) execute in `BrowserViewHost` to collect visible headings, text, and selection—explicitly excluding `password`, `hidden`, `one-time-code`, `cc-` fields, `document.cookie`, `localStorage`, and private/suspended tabs.
+- **Untrusted Context Boundaries & Secret Redaction:** Webpage text is sanitized by `redactSensitiveContextText`, wrapped in `<<UNTRUSTED_WEB_CONTEXT ...>>` tags, verified by `detectUntrustedInjectionSignals`, bound to `(profileId, tabId, navigationEpoch)` with instant stale detection on navigation, and validated via `validateSourceCitations` + `sanitizeMarkdownLinks` (`SafeMarkdown` React-only renderer with zero `dangerouslySetInnerHTML`).
+- **Read-Only `Act` Gate & Private Volatility:** `Verb Intent` rejects `Act` requests cleanly (`act_unavailable`); Private Window and Ephemeral chats stay strictly in volatile memory with zero SQLite rows. See [Phase 4 Security Review](./PHASE4_SECURITY_REVIEW.md) and [Prompt Injection Tests](./PROMPT_INJECTION_TESTS.md).

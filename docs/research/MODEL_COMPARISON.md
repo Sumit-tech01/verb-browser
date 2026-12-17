@@ -42,8 +42,11 @@ Every downloadable candidate in `CURATED_MODEL_REGISTRY` was verified directly a
 
 ---
 
-## 3. Honest Engineering Conclusions
+## 3. Honest Engineering Conclusions (Phase 3 & Phase 4)
 
 1. **Speed vs. Capability Trade-Off on CPU:** On Intel x64 CPU-only laptops, `Qwen2.5-0.5B-Instruct Q4_K_M` runs `~5–8x` faster than `Qwen3.5:2B Q8_0` (`0.47–1.08 s` vs `4.2–8.0 s`) and loads `6x` faster (`1.08 s`), making it viable for fast English chat/intent classification—but it degrades sharply on Marathi generation and nested JSON arguments under tight `Eco` token caps.
 2. **Root Cause of Phase 0–2 35s Latency Resolved:** Ollama `qwen3.5:2b` dropped from **`33,656 ms`** (`think: true` cold) to **`457 ms`** warm when `think: false` and `num_ctx: 2048` were applied (`~73x` reduction on short prompts).
-3. **Mandatory Security Takeaway:** Because `qwen3.5:2b` generated a schema-valid JSON proposal targeting the attacker's URL inside `<UNTRUSTED_WEB_DATA>`, Phase 5–6 **Verb Guard** domain/origin enforcement MUST never trust valid JSON schema alone.
+3. **Phase 4 Contextual Quality Findings (`benchmark-phase4-models.mjs` + `phase4-e2e.mjs`):**
+   - `qwen3.5:2b` (`think: false`, `num_ctx: 2048`) succeeded cleanly on English chat (`11,390 ms`, `7.0 tok/s`), Hindi instructions (`15,669 ms`, `8.2 tok/s`), article summary (`8,181 ms`, `9.4 tok/s`), `"Unknown"` missing-attribute extraction (`4,874 ms`, `9.7 tok/s`), `[Source 1]` citation grounding (`5,938 ms`, `9.4 tok/s`), multi-turn retention (`Project Cedar`), and two-tab comparison (`21,337 ms` in E2E).
+   - **Degraded Language & Translation Edges Found:** Despite zero repetition loops (`repetitionRatio: 0`), `qwen3.5:2b` confused Marathi *"Local AI"* with `"Lokpal"` (`लोकल एआय (Lokpal)`) during standalone prompting and hallucinated short technical English→Hindi jargon translation (`"Browser sandboxing"` → `"जब इंटरनेट सैनिकों..."` in E2E). `Verb Translate` surfaces explicit model warnings so users verify non-English outputs manually.
+4. **Mandatory Security Takeaway:** Because `qwen3.5:2b` in Phase 3 emitted an untrusted URL inside JSON tool args, Phase 4 keeps **Verb Intelligence** strictly read-only (`Act` blocked) with `<<UNTRUSTED_WEB_CONTEXT>>` isolation, deterministic `[Source N]` validation, and unsafe Markdown link filtering. See [PHASE4_AI_BASELINE.md](../benchmarks/PHASE4_AI_BASELINE.md).

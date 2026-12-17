@@ -417,4 +417,8 @@ export class VerbPulseService {
   async dispose(): Promise<void> {
     await this.runtimeManager.dispose();
   }
+
+  getRuntimeManager(): AiRuntimeManager {
+    return this.runtimeManager;
+  }
 }

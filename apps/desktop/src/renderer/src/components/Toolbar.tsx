@@ -15,6 +15,7 @@ import {
   RotateCw,
   Settings,
   Shield,
+  Sparkles,
   Star,
   Sun,
   X,
@@ -38,10 +39,12 @@ interface ToolbarProps {
   readerActive: boolean;
   activeProfile: ProfileRecord;
   isPrivateWindow: boolean;
+  intelligenceOpen: boolean;
   feedback: { kind: string; message: string } | null;
   onClearFeedback: () => void;
   onOpenPalette: () => void;
   onOpenPanel: (panel: ActivePanelId) => void;
+  onToggleIntelligence: () => void;
 }
 
 export function Toolbar({
@@ -52,14 +55,17 @@ export function Toolbar({
   readerActive,
   activeProfile,
   isPrivateWindow,
+  intelligenceOpen,
   feedback,
   onClearFeedback,
   onOpenPalette,
   onOpenPanel,
+  onToggleIntelligence,
 }: ToolbarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState('');
   const [isEditing, setIsEditing] = useState(false);
+  const [intentMode, setIntentMode] = useState<'auto' | 'navigate' | 'search' | 'ask' | 'act'>('auto');
 
   const displayedUrl =
     !activeTab || activeTab.url === VERB_NEWTAB_URL ? '' : activeTab.url;
@@ -81,8 +87,8 @@ export function Toolbar({
 
   const previewIntent = useMemo(() => {
     if (!draft.trim()) return null;
-    return classifyIntent(draft, settings.searchEngine);
-  }, [draft, settings.searchEngine]);
+    return classifyIntent(draft, settings.searchEngine, intentMode);
+  }, [draft, settings.searchEngine, intentMode]);
 
   const currentBookmark = useMemo(() => {
     if (!activeTab || !activeTab.url.startsWith('http')) return null;
@@ -93,8 +99,8 @@ export function Toolbar({
     e.preventDefault();
     if (!draft.trim()) return;
     onClearFeedback();
-    const res = await window.verbBrowser.submitIntent(draft);
-    if (res.kind === 'unsupported_ai' && res.message) {
+    const res = await window.verbBrowser.submitIntent(draft, undefined, intentMode);
+    if ((res.kind === 'unsupported_ai' || res.kind === 'act_unavailable') && res.message) {
       window.dispatchEvent(
         new CustomEvent('verb:intent-feedback', { detail: { kind: res.kind, message: res.message } })
       );
@@ -118,14 +124,18 @@ export function Toolbar({
   };
 
   const badgeText = !previewIntent
-    ? 'INTENT'
+    ? intentMode.toUpperCase()
     : previewIntent.kind === 'command'
       ? 'CMD'
       : previewIntent.kind === 'url'
-        ? 'URL'
-        : previewIntent.kind === 'unsupported_ai'
-          ? 'PHASE 3+'
-          : 'SEARCH';
+        ? 'NAV'
+        : previewIntent.kind === 'ask'
+          ? 'ASK'
+          : previewIntent.kind === 'act_unavailable'
+            ? 'ACT (P5)'
+            : previewIntent.kind === 'unsupported_ai'
+              ? 'BLOCKED'
+              : 'SEARCH';
 
   const zoomPct = Math.round((activeTab?.zoomFactor ?? 1) * 100);
 
@@ -190,11 +200,27 @@ export function Toolbar({
           borderColor: 'var(--verb-border)',
         }}
       >
+        <select
+          aria-label="Intent mode"
+          value={intentMode}
+          onChange={(e) =>
+            setIntentMode(e.target.value as 'auto' | 'navigate' | 'search' | 'ask' | 'act')
+          }
+          className="h-5 px-1 rounded text-[10px] font-mono bg-[var(--verb-surface-elevated)] text-[var(--verb-text-muted)] outline-none cursor-pointer shrink-0"
+          title="Verb Intent mode (Navigate, Search, Ask, Act)"
+        >
+          <option value="auto">AUTO</option>
+          <option value="navigate">NAV</option>
+          <option value="search">SEARCH</option>
+          <option value="ask">ASK</option>
+          <option value="act">ACT</option>
+        </select>
+
         <span
           className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-            previewIntent?.kind === 'command'
+            previewIntent?.kind === 'command' || previewIntent?.kind === 'ask'
               ? 'bg-[#A3E635] text-[#111111]'
-              : previewIntent?.kind === 'unsupported_ai'
+              : previewIntent?.kind === 'unsupported_ai' || previewIntent?.kind === 'act_unavailable'
                 ? 'bg-amber-500/20 text-amber-400'
                 : 'bg-[var(--verb-surface-elevated)] text-[var(--verb-text-muted)]'
           }`}
@@ -307,6 +333,20 @@ export function Toolbar({
           aria-label="Downloads"
         >
           <Download className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleIntelligence}
+          className={`h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium transition-colors ${
+            intelligenceOpen
+              ? 'bg-[#A3E635] text-[#111111]'
+              : 'hover:bg-[var(--verb-surface-elevated)] text-[var(--verb-text-muted)] hover:text-[#A3E635]'
+          }`}
+          title="Toggle Verb Intelligence Sidebar (Cmd/Ctrl+Shift+I)"
+          aria-label="Verb Intelligence"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
         </button>
 
         <button

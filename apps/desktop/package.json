@@ -16,8 +16,10 @@
   "dependencies": {
     "@verb/ai-runtime": "workspace:*",
     "@verb/browser-core": "workspace:*",
+    "@verb/context-engine": "workspace:*",
     "@verb/database": "workspace:*",
     "@verb/design-system": "workspace:*",
+    "@verb/intelligence": "workspace:*",
     "@verb/intent-engine": "workspace:*",
     "@verb/model-manager": "workspace:*",
     "@verb/reader-engine": "workspace:*",

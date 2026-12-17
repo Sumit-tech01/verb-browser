@@ -3,24 +3,35 @@ import type {
   ActivePanelId,
   AiOperatingMode,
   AiProviderId,
+  AssistantLanguage,
+  AssistantPreferences,
+  AssistantSnapshot,
+  AssistantStreamEvent,
   BookmarkImportPreview,
   BookmarkItem,
   BookmarkFolder,
   BrowserWindowState,
+  ContextSourceType,
+  ConversationMessageRecord,
+  ExplainDepth,
   HomepageShortcut,
   HistoryEntry,
+  IntelligenceTaskMode,
   ModelDownloadState,
   ProfileRecord,
   ReaderArticle,
   ReaderSettings,
   SearchEngineId,
   SitePermissionRecord,
+  SummaryLength,
   TabGroupColor,
   TabLayoutMode,
   ThemeMode,
   PrivacySettings,
+  VerbLensAction,
   VerbPulseSnapshot,
   WorkspaceRecord,
+  WriteTone,
 } from '@verb/shared-types';
 
 export interface VerbBrowserAPI {
@@ -43,8 +54,9 @@ export interface VerbBrowserAPI {
   toggleGroupCollapse: (groupId: string) => Promise<{ ok: boolean }>;
   submitIntent: (
     input: string,
-    tabId?: string
-  ) => Promise<{ kind: string; message?: string; openPanel?: ActivePanelId }>;
+    tabId?: string,
+    mode?: 'auto' | 'navigate' | 'search' | 'ask' | 'act'
+  ) => Promise<{ kind: string; message?: string; openPanel?: ActivePanelId; openSidebar?: boolean }>;
   goBack: () => Promise<{ ok: boolean }>;
   goForward: () => Promise<{ ok: boolean }>;
   reload: () => Promise<{ ok: boolean }>;
@@ -216,11 +228,73 @@ export interface VerbBrowserAPI {
   }) => Promise<{ requestId: string }>;
   cancelDiagnosticPrompt: (requestId: string) => Promise<{ ok: boolean }>;
 
+  // Phase 4: Verb Intelligence & Context Engine
+  getAssistantSnapshot: () => Promise<AssistantSnapshot>;
+  updateAssistantPrefs: (
+    patch: Partial<Omit<AssistantPreferences, 'profileId' | 'updatedAt'>>
+  ) => Promise<AssistantSnapshot>;
+  createAssistantConversation: (opts?: {
+    title?: string;
+    isEphemeral?: boolean;
+    taskMode?: IntelligenceTaskMode;
+  }) => Promise<AssistantSnapshot>;
+  selectAssistantConversation: (conversationId: string) => Promise<AssistantSnapshot>;
+  renameAssistantConversation: (
+    conversationId: string,
+    title: string
+  ) => Promise<AssistantSnapshot>;
+  deleteAssistantConversation: (conversationId: string) => Promise<AssistantSnapshot>;
+  clearAssistantConversations: () => Promise<AssistantSnapshot>;
+  exportAssistantConversation: (
+    conversationId: string
+  ) => Promise<{ saved: boolean; path?: string }>;
+  sendAssistantMessage: (input: {
+    conversationId?: string;
+    prompt: string;
+    taskMode: IntelligenceTaskMode;
+    explainDepth?: ExplainDepth;
+    summaryLength?: SummaryLength;
+    targetLanguage?: AssistantLanguage;
+    writeTone?: WriteTone;
+    studyKind?: 'notes' | 'quiz' | 'flashcards';
+    writeKind?: 'email' | 'message' | 'note' | 'cover_letter' | 'summary' | 'report' | 'rewrite';
+    compareCriteria?: string;
+    editMessageId?: string;
+  }) => Promise<ConversationMessageRecord>;
+  stopAssistantRequest: (requestId?: string) => Promise<AssistantSnapshot>;
+  regenerateAssistantResponse: (conversationId: string) => Promise<ConversationMessageRecord>;
+  attachAssistantTabs: (input: {
+    conversationId?: string;
+    tabIds: string[];
+    sourceType?: ContextSourceType;
+  }) => Promise<{ snapshot: AssistantSnapshot; result: { conversationId: string; attachedIds: string[]; skippedPrivateOrForbidden: number } }>;
+  attachActiveSelectionToAssistant: () => Promise<ConversationMessageRecord>;
+  removeAssistantSource: (sourceId: string) => Promise<AssistantSnapshot>;
+  clearAssistantSources: () => Promise<AssistantSnapshot>;
+  refreshAssistantSources: () => Promise<AssistantSnapshot>;
+  invokeVerbLens: (input: {
+    action: Exclude<VerbLensAction, 'copy'>;
+    selectedText: string;
+    tabId?: string;
+    targetLanguage?: AssistantLanguage;
+  }) => Promise<ConversationMessageRecord>;
+
   // Events
   onStateChanged: (cb: (state: BrowserWindowState) => void) => () => void;
-  onUiFocus: (cb: (target: 'intent' | 'find' | 'palette') => void) => () => void;
+  onUiFocus: (
+    cb: (
+      target:
+        | 'intent'
+        | 'find'
+        | 'palette'
+        | 'intelligence-open'
+        | 'intelligence-toggle'
+    ) => void
+  ) => () => void;
   onOpenPanel: (cb: (panel: ActivePanelId) => void) => () => void;
   onPulseSnapshot: (cb: (snapshot: VerbPulseSnapshot) => void) => () => void;
+  onAssistantSnapshot: (cb: (snapshot: AssistantSnapshot) => void) => () => void;
+  onAssistantStream: (cb: (event: AssistantStreamEvent) => void) => () => void;
   onDiagnosticChunk: (
     cb: (chunk: {
       requestId: string;
@@ -246,7 +320,8 @@ const api: VerbBrowserAPI = {
   createGroup: (title, color, tabId) => ipcRenderer.invoke('verb:group:create', { title, color, tabId }),
   assignGroup: (tabId, groupId) => ipcRenderer.invoke('verb:group:assign', { tabId, groupId }),
   toggleGroupCollapse: (groupId) => ipcRenderer.invoke('verb:group:toggle-collapse', { groupId }),
-  submitIntent: (input, tabId) => ipcRenderer.invoke('verb:intent:submit', { input, tabId }),
+  submitIntent: (input, tabId, mode) =>
+    ipcRenderer.invoke('verb:intent:submit', { input, tabId, mode }),
   goBack: () => ipcRenderer.invoke('verb:nav:back'),
   goForward: () => ipcRenderer.invoke('verb:nav:forward'),
   reload: () => ipcRenderer.invoke('verb:nav:reload'),
@@ -336,14 +411,47 @@ const api: VerbBrowserAPI = {
   cancelDiagnosticPrompt: (requestId) =>
     ipcRenderer.invoke('verb:pulse:diag-cancel', { requestId }),
 
+  getAssistantSnapshot: () => ipcRenderer.invoke('verb:intelligence:snapshot'),
+  updateAssistantPrefs: (patch) => ipcRenderer.invoke('verb:intelligence:prefs-update', patch),
+  createAssistantConversation: (opts) => ipcRenderer.invoke('verb:intelligence:conv-create', opts),
+  selectAssistantConversation: (conversationId) =>
+    ipcRenderer.invoke('verb:intelligence:conv-select', { conversationId }),
+  renameAssistantConversation: (conversationId, title) =>
+    ipcRenderer.invoke('verb:intelligence:conv-rename', { conversationId, title }),
+  deleteAssistantConversation: (conversationId) =>
+    ipcRenderer.invoke('verb:intelligence:conv-delete', { conversationId }),
+  clearAssistantConversations: () => ipcRenderer.invoke('verb:intelligence:conv-clear'),
+  exportAssistantConversation: (conversationId) =>
+    ipcRenderer.invoke('verb:intelligence:conv-export', { conversationId }),
+  sendAssistantMessage: (input) => ipcRenderer.invoke('verb:intelligence:send', input),
+  stopAssistantRequest: (requestId) =>
+    ipcRenderer.invoke('verb:intelligence:stop', requestId ? { requestId } : {}),
+  regenerateAssistantResponse: (conversationId) =>
+    ipcRenderer.invoke('verb:intelligence:regenerate', { conversationId }),
+  attachAssistantTabs: (input) => ipcRenderer.invoke('verb:intelligence:attach-tabs', input),
+  attachActiveSelectionToAssistant: () =>
+    ipcRenderer.invoke('verb:intelligence:attach-selection'),
+  removeAssistantSource: (sourceId) =>
+    ipcRenderer.invoke('verb:intelligence:source-remove', { sourceId }),
+  clearAssistantSources: () => ipcRenderer.invoke('verb:intelligence:source-clear'),
+  refreshAssistantSources: () => ipcRenderer.invoke('verb:intelligence:source-refresh'),
+  invokeVerbLens: (input) => ipcRenderer.invoke('verb:intelligence:lens', input),
+
   onStateChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, state: BrowserWindowState) => cb(state);
     ipcRenderer.on('verb:state', listener);
     return () => ipcRenderer.removeListener('verb:state', listener);
   },
   onUiFocus: (cb) => {
-    const listener = (_e: Electron.IpcRendererEvent, target: 'intent' | 'find' | 'palette') =>
-      cb(target);
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      target:
+        | 'intent'
+        | 'find'
+        | 'palette'
+        | 'intelligence-open'
+        | 'intelligence-toggle'
+    ) => cb(target);
     ipcRenderer.on('verb:ui-focus', listener);
     return () => ipcRenderer.removeListener('verb:ui-focus', listener);
   },
@@ -356,6 +464,16 @@ const api: VerbBrowserAPI = {
     const listener = (_e: Electron.IpcRendererEvent, snap: VerbPulseSnapshot) => cb(snap);
     ipcRenderer.on('verb:pulse:snapshot', listener);
     return () => ipcRenderer.removeListener('verb:pulse:snapshot', listener);
+  },
+  onAssistantSnapshot: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, snap: AssistantSnapshot) => cb(snap);
+    ipcRenderer.on('verb:intelligence:snapshot', listener);
+    return () => ipcRenderer.removeListener('verb:intelligence:snapshot', listener);
+  },
+  onAssistantStream: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, ev: AssistantStreamEvent) => cb(ev);
+    ipcRenderer.on('verb:intelligence:stream', listener);
+    return () => ipcRenderer.removeListener('verb:intelligence:stream', listener);
   },
   onDiagnosticChunk: (cb) => {
     const listener = (

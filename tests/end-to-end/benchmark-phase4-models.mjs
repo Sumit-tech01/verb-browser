@@ -314,6 +314,16 @@ async function runOllamaCandidate(modelName) {
 async function run() {
   const report = { embedded: [], ollama: null };
   for (const cand of CANDIDATES) {
+    const dest = path.join(MODELS_DIR, cand.filename);
+    const hasCached = await verifySha256(dest, cand.sizeBytes, cand.sha256);
+    if (!hasCached && process.env.VERB_EVAL_ALLOW_DOWNLOAD !== '1') {
+      report.embedded.push({
+        id: cand.id,
+        skipped: true,
+        reason: 'GGUF not cached locally; set VERB_EVAL_ALLOW_DOWNLOAD=1 to download.',
+      });
+      continue;
+    }
     const filePath = await ensureModelDownloaded(cand);
     report.embedded.push(await runEmbeddedCandidate(cand, filePath));
   }

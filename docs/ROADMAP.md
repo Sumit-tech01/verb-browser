@@ -1,6 +1,6 @@
 # Development Roadmap — Verb.
 
-**Date:** 2026-12-16  
+**Date:** 2026-12-17  
 **Founder:** Sumit Jagtap  
 
 > **Rule:** Implemented ≠ Tested ≠ Released. No phase or release is declared complete without executing its verification matrix and recording actual results in `docs/PROGRESS.md`.
@@ -15,7 +15,7 @@
 | **Phase 1** | **Core Browser Foundation** | `apps/desktop`, `browser-core`, `tab-manager`, `session-manager`, `intent-engine` (Tier 1), `security` baseline, `design-system`, `shared-types`, auth/media compatibility matrices, benchmarks | **Completed (`12f9279`)** — Conditionally approved by founder |
 | **Phase 2** | **Traditional Browser Experience** | SQLite migrations (`@verb/database` via `node:sqlite`), bookmarks + HTML import/export, history, downloads manager, profiles, spaces, split-screen, sanitized reader mode (`@verb/reader-engine`), session restore + crash recovery, idle tab suspension, privacy center, extended Tier 1 commands | **Completed (`d2dda72`)** — Conditionally approved by founder |
 | **Phase 3** | **Local AI Runtime** | `@verb/model-manager`, `@verb/ai-runtime` (`node-llama-cpp` `UtilityProcess` + loopback Ollama adapter), `Verb Pulse` hardware detector & UI, SHA-256 HTTPS model downloads, `Eco/Balanced/Performance` resource modes, structured output validation, streaming & cancellation | **Implemented & Tested (macOS x64)** — CPU-only on Intel Mac documented; Win/Linux/Apple Silicon runtime & Phase 4 assistant deferred |
-| **Phase 4** | **Verb Intelligence** | AI sidebar, page understanding, `Verb Lens` selection actions, PDF reading, multi-tab context, citations, conversation history | Citations verified; zero private-mode leakage |
+| **Phase 4** | **Verb Intelligence** | `@verb/context-engine`, `@verb/intelligence`, Migration v3 conversations, `IntelligenceSidebar`, `SafeMarkdown`, `Verb Lens`, `Explain`/`Summarize`/`Translate`/`Compare`/`Study`/`Write`, 4-mode `Verb Intent` (`Act` blocked) | **Implemented & Tested (macOS x64)** — Verified `[Source N]` citations, zero private-mode leakage, prompt-injection defense; PDF binary extractor & Win/Linux/Apple Silicon untested |
 | **Phase 5** | **Verb Autopilot & Proof** | `agent-engine`, `agent-tools` (typed CDP tools), `permission-engine`, state machine, loop detection, `Verb Proof` receipts | ≥80% read-only benchmark tasks; 0 fabricated completions |
 | **Phase 6** | **Verb Guard Hardening** | Approval center, exact-payload binding, secret redaction, prompt-injection test suite, emergency stop, `safeStorage` checks | 0 unauthorized consequential actions in security tests |
 | **Phase 7** | **Verb Voice** | `voice-engine` (Silero VAD + `whisper.cpp` + Kokoro/Piper), continuous conversation, barge-in (<250 ms target), English/Hindi/Marathi eval, deterministic voice stop | Latency & interruption benchmarks measured on ref hardware |

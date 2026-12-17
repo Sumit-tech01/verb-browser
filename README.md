@@ -5,22 +5,22 @@
 Verb is a local-first agentic AI web browser created by **Sumit Jagtap** ([verb.sumitjagtap.dev](https://verb.sumitjagtap.dev)).
 
 - **Model:** Freeware, local-first AI by default, private proprietary source code.
-- **Current Stage:** Phase 3 — Local AI Engine & Verb Pulse (`apps/desktop`, `@verb/ai-runtime`, `@verb/model-manager`).
+- **Current Stage:** Phase 4 — Verb Intelligence & Contextual AI Assistant (`apps/desktop`, `@verb/intelligence`, `@verb/context-engine`).
 
 ## Documentation
 
 - [AGENTS.md](./AGENTS.md) — Permanent engineering & security rules
 - [Product Requirements (PRD)](./docs/PRD.md)
-- [System Architecture](./docs/architecture/ARCHITECTURE.md) ([Database Schema](./docs/architecture/DATABASE_SCHEMA.md), [Profile Isolation](./docs/architecture/PROFILE_ISOLATION.md), [Session Restoration](./docs/architecture/SESSION_RESTORATION.md), [AI Runtime](./docs/architecture/AI_RUNTIME.md), [Model Manager](./docs/architecture/MODEL_MANAGER.md), [Inference Worker](./docs/architecture/INFERENCE_WORKER.md), [Resource Management](./docs/architecture/RESOURCE_MANAGEMENT.md))
-- [Security & Privacy Architecture](./docs/security/SECURITY.md), [Phase 2 Review](./docs/security/PHASE2_SECURITY_REVIEW.md) & [Phase 3 Review](./docs/security/PHASE3_SECURITY_REVIEW.md)
+- [System Architecture](./docs/architecture/ARCHITECTURE.md) ([Database Schema](./docs/architecture/DATABASE_SCHEMA.md), [Profile Isolation](./docs/architecture/PROFILE_ISOLATION.md), [Session Restoration](./docs/architecture/SESSION_RESTORATION.md), [AI Runtime](./docs/architecture/AI_RUNTIME.md), [Model Manager](./docs/architecture/MODEL_MANAGER.md), [Inference Worker](./docs/architecture/INFERENCE_WORKER.md), [Resource Management](./docs/architecture/RESOURCE_MANAGEMENT.md), [Intelligence Engine](./docs/architecture/INTELLIGENCE_ENGINE.md), [Context Engine](./docs/architecture/CONTEXT_ENGINE.md), [Conversation Storage](./docs/architecture/CONVERSATION_STORAGE.md), [Source Grounding](./docs/architecture/SOURCE_GROUNDING.md))
+- [Security & Privacy Architecture](./docs/security/SECURITY.md), [Phase 2 Review](./docs/security/PHASE2_SECURITY_REVIEW.md), [Phase 3 Review](./docs/security/PHASE3_SECURITY_REVIEW.md), [Phase 4 Review](./docs/security/PHASE4_SECURITY_REVIEW.md) & [Prompt Injection Tests](./docs/security/PROMPT_INJECTION_TESTS.md)
 - [Design System](./docs/DESIGN_SYSTEM.md)
 - [Roadmap](./docs/ROADMAP.md)
 - [Test Matrix](./docs/TEST_MATRIX.md)
 - [Progress Tracker](./docs/PROGRESS.md)
 - [Authentication Matrix](./docs/compatibility/AUTHENTICATION_MATRIX.md) & [Website Compatibility](./docs/compatibility/WEBSITE_COMPATIBILITY.md)
 - [Model Comparison](./docs/research/MODEL_COMPARISON.md)
-- [Phase 1–3 Benchmarks](./docs/benchmarks/PHASE3_AI_BASELINE.md) & [Browser Baseline](./docs/benchmarks/PHASE3_BROWSER_BASELINE.md)
-- [Phase 1–3 Reports](./docs/reports/PHASE3_REPORT.md)
+- [Phase 1–4 AI & Browser Baselines](./docs/benchmarks/PHASE4_AI_BASELINE.md) & [Browser Baseline](./docs/benchmarks/PHASE4_BROWSER_BASELINE.md)
+- [Phase 1–4 Reports](./docs/reports/PHASE4_REPORT.md)
 - [Research Suite](./docs/research/) & [Architecture Decision Records](./docs/decisions/)
 
 ## Commands
@@ -42,8 +42,9 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm build
 node tests/end-to-end/desktop-smoke.mjs
 node tests/end-to-end/phase2-e2e.mjs
 node tests/end-to-end/phase3-e2e.mjs
+node tests/end-to-end/phase4-e2e.mjs
 node tests/end-to-end/benchmark-phase3-browser.mjs
-node tests/end-to-end/benchmark-phase3-ai.mjs
+node tests/end-to-end/benchmark-phase4-models.mjs
 
 # Package unpacked desktop app directory (macOS Intel darwin-x64)
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --filter @verb/desktop pack:dir

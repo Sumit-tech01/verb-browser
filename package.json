@@ -14,7 +14,7 @@
     "dev": "pnpm --filter @verb/desktop dev",
     "build": "pnpm --filter @verb/desktop build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @verb/shared-types test && pnpm --filter @verb/security test && pnpm --filter @verb/database test && pnpm --filter @verb/reader-engine test && pnpm --filter @verb/intent-engine test && pnpm --filter @verb/tab-manager test && pnpm --filter @verb/session-manager test && pnpm --filter @verb/browser-core test && pnpm --filter @verb/model-manager test && pnpm --filter @verb/ai-runtime test && pnpm --filter @verb/desktop test",
+    "test": "pnpm --filter @verb/shared-types test && pnpm --filter @verb/security test && pnpm --filter @verb/database test && pnpm --filter @verb/reader-engine test && pnpm --filter @verb/intent-engine test && pnpm --filter @verb/tab-manager test && pnpm --filter @verb/session-manager test && pnpm --filter @verb/context-engine test && pnpm --filter @verb/browser-core test && pnpm --filter @verb/model-manager test && pnpm --filter @verb/ai-runtime test && pnpm --filter @verb/intelligence test && pnpm --filter @verb/desktop test",
     "lint": "pnpm -r lint",
     "prototype:start": "pnpm --filter @verb/phase0-prototype start",
     "prototype:verify": "pnpm --filter @verb/phase0-prototype verify",

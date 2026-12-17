@@ -1,4 +1,4 @@
-import { BrowserWindow, safeStorage, session } from 'electron';
+import { BrowserWindow, clipboard, safeStorage, session } from 'electron';
 import path from 'node:path';
 import { BrowserViewHost, type OverlayLayoutInsets } from '@verb/browser-core';
 import type { VerbDatabase } from '@verb/database';
@@ -13,14 +13,18 @@ import { TabManager } from '@verb/tab-manager';
 import {
   VERB_NEWTAB_URL,
   type ActivePanelId,
+  type AssistantLanguage,
   type BrowserWindowState,
   type DeterministicCommandType,
+  type IntentResult,
   type PermissionPrompt,
   type ProfileRecord,
   type ReaderArticle,
   type SecureStorageReport,
   type SplitViewState,
   type TabGroupColor,
+  type TabSnapshot,
+  type VerbLensAction,
   type WorkspaceRecord,
 } from '@verb/shared-types';
 import type { SettingsStore } from './settings-store.js';
@@ -38,6 +42,19 @@ export interface WindowControllerOptions {
   onOpenPrivateWindow: () => void;
   onOpenProfileWindow: (profileId: string) => void;
   onClosed: (windowId: number) => void;
+  onAskIntent?: (
+    ctrl: BrowserWindowController,
+    intent: Extract<IntentResult, { kind: 'ask' }>,
+    activeTabId: string | null
+  ) => Promise<void>;
+  onLensInvoke?: (
+    ctrl: BrowserWindowController,
+    tabId: string | null,
+    action: Exclude<VerbLensAction, 'copy'>,
+    selectedText: string,
+    targetLanguage?: AssistantLanguage
+  ) => Promise<void>;
+  onPrivateWindowDisposed?: (profileId: string) => void;
 }
 
 export class BrowserWindowController {
@@ -190,6 +207,13 @@ export class BrowserWindowController {
       },
       onRetryDownloadUrl: (url) => {
         this.createTab({ url, isPrivate: this.isPrivateWindow, activate: true });
+      },
+      onLensAction: (tabId, action, selectedText, targetLanguage) => {
+        if (action === 'copy') {
+          clipboard.writeText(selectedText);
+          return;
+        }
+        void this.opts.onLensInvoke?.(this, tabId, action, selectedText, targetLanguage);
       },
     });
 
@@ -894,11 +918,12 @@ export class BrowserWindowController {
 
   async submitIntent(
     rawInput: string,
-    targetTabId?: string
-  ): Promise<{ kind: string; message?: string; openPanel?: ActivePanelId }> {
+    targetTabId?: string,
+    mode?: 'auto' | 'navigate' | 'search' | 'ask' | 'act'
+  ): Promise<{ kind: string; message?: string; openPanel?: ActivePanelId; openSidebar?: boolean }> {
     const tabId = targetTabId || this.tabManager.getActiveTabId();
     const settings = this.opts.settingsStore.getForProfile(this.activeProfile.id);
-    const result = classifyIntent(rawInput, settings.searchEngine);
+    const result = classifyIntent(rawInput, settings.searchEngine, mode ?? 'auto');
 
     if (result.kind === 'url') {
       this.closeReaderMode();
@@ -924,6 +949,17 @@ export class BrowserWindowController {
 
     if (result.kind === 'command') {
       return await this.executeDeterministicCommand(result.command, result.targetName);
+    }
+
+    if (result.kind === 'ask') {
+      if (this.opts.onAskIntent) {
+        await this.opts.onAskIntent(this, result, tabId);
+      }
+      return { kind: 'ask', message: 'Sent to Verb Intelligence', openSidebar: true };
+    }
+
+    if (result.kind === 'act_unavailable') {
+      return { kind: 'act_unavailable', message: result.reason };
     }
 
     return { kind: 'unsupported_ai', message: result.reason };
@@ -1115,6 +1151,9 @@ export class BrowserWindowController {
       case 'open_pulse':
         this.win.webContents.send('verb:ui-panel', 'pulse');
         return { kind: 'command', message: 'Opened Verb Pulse', openPanel: 'pulse' };
+      case 'toggle_intelligence':
+        this.win.webContents.send('verb:ui-focus', 'intelligence-toggle');
+        return { kind: 'command', message: 'Toggled Verb Intelligence' };
     }
     return { kind: 'command' };
   }
@@ -1126,6 +1165,23 @@ export class BrowserWindowController {
     }
     if (shortcut === 'command_palette') {
       this.win.webContents.send('verb:ui-focus', 'palette');
+      return;
+    }
+    if (shortcut === 'toggle_intelligence') {
+      this.win.webContents.send('verb:ui-focus', 'intelligence-toggle');
+      return;
+    }
+    if (shortcut === 'lens_selection') {
+      const activeId = this.tabManager.getActiveTabId();
+      if (activeId) {
+        void this.viewHost.extractSelectedText(activeId).then((sel) => {
+          if (sel.trim() && this.opts.onLensInvoke) {
+            void this.opts.onLensInvoke(this, activeId, 'explain', sel.trim());
+          } else {
+            this.win.webContents.send('verb:ui-focus', 'intelligence-open');
+          }
+        });
+      }
       return;
     }
     if (shortcut.startsWith('switch_tab_index:')) {
@@ -1200,6 +1256,42 @@ export class BrowserWindowController {
     this.broadcastState();
   }
 
+  listTabs(): TabSnapshot[] {
+    return this.tabManager.listTabs();
+  }
+
+  async extractTabContextSnapshot(tabId: string): Promise<{
+    title: string;
+    url: string;
+    excerpt: string;
+    headings: string[];
+    links: Array<{ text: string; url: string }>;
+    selection: string;
+  } | null> {
+    const snap = await this.viewHost.extractSafePageSnapshot(tabId);
+    if (!snap) return null;
+    return {
+      title: snap.title,
+      url: snap.url,
+      excerpt: snap.bodyText,
+      headings: snap.headings,
+      links: snap.links,
+      selection: snap.selectedText,
+    };
+  }
+
+  async extractTabSelectionText(tabId: string): Promise<string> {
+    return await this.viewHost.extractSelectedText(tabId);
+  }
+
+  openIntelligenceSidebar(forceOpen = true): void {
+    if (this.disposed || this.win.isDestroyed()) return;
+    this.win.webContents.send(
+      'verb:ui-focus',
+      forceOpen ? 'intelligence-open' : 'intelligence-toggle'
+    );
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -1207,6 +1299,7 @@ export class BrowserWindowController {
     if (this.sleepTimer) clearInterval(this.sleepTimer);
     this.tabManager.disposeAll();
     if (this.isPrivateWindow) {
+      this.opts.onPrivateWindowDisposed?.(this.activeProfile.id);
       const privSession = session.fromPartition(this.privatePartition);
       void this.opts.sessionManager.clearPrivateSession(privSession, this.privatePartition);
     }

@@ -18,6 +18,8 @@ export default defineConfig({
           '@verb/reader-engine',
           '@verb/model-manager',
           '@verb/ai-runtime',
+          '@verb/context-engine',
+          '@verb/intelligence',
         ],
       }),
     ],

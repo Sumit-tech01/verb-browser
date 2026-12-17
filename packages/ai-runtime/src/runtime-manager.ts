@@ -46,13 +46,11 @@ export class AiRuntimeManager {
   getStatus(): VerbPulseRuntimeStatus {
     const provider = this.opts.providers[this.activeProvider];
     const diag = provider.getDiagnostics();
+    const embeddedDiag = this.opts.providers.embedded.getDiagnostics();
     return {
-      workerState:
-        this.activeProvider === 'embedded'
-          ? (diag.workerState ?? 'stopped')
-          : 'ready',
-      workerCrashCount: diag.crashCount ?? 0,
-      lastWorkerError: diag.lastError,
+      workerState: embeddedDiag.workerState ?? 'stopped',
+      workerCrashCount: embeddedDiag.crashCount ?? 0,
+      lastWorkerError: diag.lastError ?? embeddedDiag.lastError,
       activeProvider: this.activeProvider,
       loadedModelId: diag.loadedModelId ?? this.loadedModelId,
       modelLoadingState: this.modelLoadingState,

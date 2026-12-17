@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD) — Verb.
 
-**Version:** 0.3 (Phase 3 Implemented)  
-**Date:** 2026-12-16  
+**Version:** 0.4 (Phase 4 Implemented)  
+**Date:** 2026-12-17  
 **Founder:** Sumit Jagtap  
 **Website:** `https://verb.sumitjagtap.dev`  
 
@@ -28,7 +28,7 @@ Verb transforms browsing from passive tab juggling into an interactive, privacy-
 | **Verb Intent** | P0 | Unified address & command bar distinguishing URLs, web searches, deterministic browser commands, AI questions, and autonomous agent tasks | Tier-1 deterministic commands execute in <50 ms with zero LLM call |
 | **Verb Guard** | P0 | Renderer sandboxing, IPC sender validation, independent policy engine, domain/task boundaries, secret/password redaction, prompt-injection containment, exact-payload approvals, emergency stop/mute/kill, verified model/update checksums | Website content is untrusted data; passwords/OTPs/CAPTCHAs stay user-controlled |
 | **Verb Pulse** | P0 | Hardware detection (RAM, CPU, GPU/VRAM), CPU/memory monitor, model storage & compatibility check, idle inference unload, battery-saver mode | Zero continuous AI inference while idle |
-| **Verb Intelligence** | P1 | Local AI sidebar, streaming answers, current-page & selected-text understanding, summarization, translation, multi-tab synthesis, PDF reading, citations, conversation history, model switching | Never leaks private browsing content or cookies to AI context |
+| **Verb Intelligence** | P1 | Local AI sidebar, streaming answers, current-page & selected-text understanding, summarization, translation (`EN`/`HI`/`MR`), multi-tab synthesis, study notes/quizzes, writing drafts, `[Source N]` citations, conversation history, model switching | Never leaks private browsing content or cookies to AI context; read-only until Phase 5 |
 | **Verb Autopilot** | P1 | Bounded agent state machine (`Created → Planning → Running → Verifying → Completed`), typed browser tools via internal CDP, loop detection, recovery, manual takeover | Never exposes arbitrary JS execution to LLM; never marks success from LLM claim alone |
 | **Verb Proof** | P1 | Verifiable task receipts: objective, timestamps, visited URLs, actions, approvals, DOM/AX verification evidence, errors, partial/final status | Honest partial/failed reporting |
 | **Verb Voice** | P1 | Push-to-talk & continuous voice, Silero VAD, `whisper.cpp` STT, streaming TTS (Kokoro/Piper), barge-in interruption (<250 ms target), live transcripts, deterministic stop/mute | Target English, Hindi, Marathi; text fallback always visible; explicit mic indicator |

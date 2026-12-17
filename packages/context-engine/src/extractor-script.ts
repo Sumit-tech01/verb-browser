@@ -58,12 +58,17 @@ export const SAFE_PAGE_CONTEXT_SCRIPT = `(() => {
     let totalLen = 0;
 
     if (root) {
-      const blocks = root.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre,td,th');
+      const blocks = root.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre,td,th,div');
       const seen = new Set();
       for (const node of blocks) {
         if (totalLen >= 18000 || textChunks.length >= 120) break;
         if (isHidden(node)) continue;
-        // Skip containers that just wrap nested already-collected blocks cleanly
+        if (
+          node.tagName === 'DIV' &&
+          node.querySelector('h1,h2,h3,h4,p,li,blockquote,pre,td,th,div')
+        ) {
+          continue;
+        }
         const txt = String(node.innerText || node.textContent || '').replace(/\\s+/g, ' ').trim();
         if (txt.length < 2 || seen.has(txt)) continue;
         seen.add(txt);

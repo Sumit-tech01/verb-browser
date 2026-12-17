@@ -226,12 +226,12 @@ async function run() {
       ),
     };
 
-    // Unsupported AI request must not silently execute unrelated search
-    await intentInput.fill('Summarize this webpage');
+    // Unsupported autonomous Act request must not silently execute unrelated search
+    await intentInput.fill('Submit this job application');
     await intentInput.press('Enter');
     await page.waitForTimeout(300);
     const aiNoticeVisible = await page
-      .locator('text=AI Intelligence and Autopilot execution arrive in Phases 3–5')
+      .locator('text=Autonomous website actions')
       .isVisible();
     report.checks.unsupportedAiGuard = { passed: aiNoticeVisible };
 

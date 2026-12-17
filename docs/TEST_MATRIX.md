@@ -102,3 +102,24 @@
 | AI Benchmarks (`benchmark-phase3-ai.mjs`) | **MEASURED** | Verified 491 MB HTTPS download + SHA-256; Embedded `0.5B Q4_K_M` cold load `1,076 ms`, warm `21.5–21.7 tok/s`, cancellation `22 ms`; Ollama `qwen3.5:2b` `think: false` warm `457 ms` vs `think: true` cold `33,656 ms`. |
 | Browser Baseline (`benchmark-phase3-browser.mjs`) | **MEASURED** | Cold `1,408 ms`, Warm `1,471 ms`, Idle `322.7 MB` (`0%` CPU), 10 tabs `936.0 MB` -> `434.8 MB` after closing 9 tabs, Tab switch `10.6 ms`, Shutdown `472 ms`. |
 | Packaged Binary Probe (`pack:dir` -> `Verb.app`) | **PASS** | `Verb.app/Contents/MacOS/Verb` launched and embedded `node-llama-cpp` probed cleanly inside `UtilityProcess` without dev dependencies (`gpuBackend: false`, `supportsGpuOffloading: false`, 6 CPU math cores). |
+
+---
+
+## 6. Phase 4 Verb Intelligence Verification Log
+
+**Run Date:** 2026-12-17  
+**Environment:** macOS `26.7.3` (`darwin-x64`), Intel Core i7-9750H (6 cores / 12 threads @ 2.60 GHz), 16 GB RAM, Electron `45.7.0` / Chromium `156.0.8078.129` / Node `24.23.0`, Ollama `0.40.21` (`qwen3.5:2b` `Q8_0`).
+
+| Suite / Check | Outcome | Observed Evidence |
+| :--- | :--- | :--- |
+| Lint (`pnpm lint`) | **PASS (15/15)** | `apps/phase0-prototype` + 14 TypeScript packages/app checks pass cleanly (`tsc --noEmit`). |
+| TypeScript (`pnpm typecheck`) | **PASS (15/15)** | Strict TypeScript checks pass across all packages, main, preload, renderer, and `ai-worker`. |
+| Vitest Suites (`pnpm test`) | **PASS (50/50)** | `shared-types` (4), `security` (7), `database` (4), `reader-engine` (2), `intent-engine` (6), `tab-manager` (3), `session-manager` (3), `context-engine` (4), `browser-core` (4), `model-manager` (3), `ai-runtime` (5), `intelligence` (4), `desktop` (1). |
+| Phase 0 Regression (`prototype:verify`) | **PASS (7/7)** | Verified Phase 0 feasibility harness intact alongside Phase 4 (`qwen3.5:2b` `15,255 ms`). |
+| Phase 1 Smoke Regression (`desktop-smoke.mjs`) | **PASS (6/6)** | Startup with Ollama off, `WebContentsView` isolation, themes, load errors, blocked autonomous Act guard (`Submit this job application`), Private window cookie isolation. |
+| Phase 2 E2E Regression (`phase2-e2e.mjs`) | **PASS (7/7)** | History/private exclusion, bookmarks safe HTML import, dual Split View, sanitized Reader Mode, profile/workspace isolation, downloads/Privacy Center, crash recovery. |
+| Phase 3 E2E Regression (`phase3-e2e.mjs`) | **PASS (8/8)** | Hardware detection, wizard skip, HTTPS download cancel/cleanup, streaming + concurrent tab open, unload, `SIGKILL` worker crash recovery (`crashCount: 1`), security guards. |
+| Phase 4 E2E (`phase4-e2e.mjs`) | **PASS (9/9)** | Setup-required empty state with AI disabled, `Act` blocked without search fallback, DOM secret field exclusion (`password`/`hidden`/`one-time-code`), live Ollama `qwen3.5:2b` page summarize (`16,564–20,739 ms`), 2-tab `Verb Compare` (`21,337–28,507 ms`), `Verb Lens` Hindi translation, `/injection` prompt-injection guardrail (`2 signal(s)` surfaced), navigation epoch staleness (`STALE`), Private Window zero-persistence + cross-profile isolation. |
+| AI Quality Eval (`benchmark-phase4-models.mjs`) | **MEASURED (Ollama) / Skipped (Uncached GGUF)** | `qwen3.5:2b` (`6,667 ms` cold load, `7.0–9.7 tok/s`, multi-turn `Pass`, `[Source 1]` citation `Pass`, missing `Unknown` `Pass`, Marathi `"Lokpal"` semantic error noted); uncached `0.5B`/`1.5B` GGUFs skipped due to `~50–60 KB/s` network speed. |
+| Browser Baseline (`benchmark-phase3-browser.mjs`) | **MEASURED** | Cold `1,499 ms`, Warm `1,304 ms`, Idle `315.4 MB` (`0%` CPU), 10 tabs `925.8 MB` -> `424.9 MB` after closing 9 tabs (`-500.9 MB`), Tab switch `10.1 ms`, Shutdown `236 ms`. |
+| Packaged Binary Probe (`pack:dir` -> `Verb.app`) | **PASS** | Packaged `Verb.app/Contents/MacOS/Verb` launched and rendered `IntelligenceSidebar` + `Verb Pulse` setup card cleanly. |

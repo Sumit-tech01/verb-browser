@@ -11,16 +11,29 @@ import { PermissionBanner } from './components/PermissionBanner.js';
 import { SplitViewBar } from './components/SplitViewBar.js';
 import { ReaderView } from './components/ReaderView.js';
 import { ManagementModal } from './components/ManagementModal.js';
+import { IntelligenceSidebar } from './components/IntelligenceSidebar.js';
 
 const IS_MAC = navigator.userAgent.includes('Macintosh');
 
 export function App() {
   const {
     browserState,
+    pulseSnapshot,
+    assistantSnapshot,
+    streamingTextByMessageId,
+    sidebarOpen,
+    sidebarWidth,
     commandPaletteOpen,
     activePanel,
     intentFeedback,
     setBrowserState,
+    setPulseSnapshot,
+    setAssistantSnapshot,
+    appendStreamDelta,
+    clearStreamDelta,
+    setSidebarOpen,
+    toggleSidebar,
+    setSidebarWidth,
     setCommandPaletteOpen,
     setActivePanel,
     setIntentFeedback,
@@ -28,9 +41,23 @@ export function App() {
 
   useEffect(() => {
     void window.verbBrowser.getState().then(setBrowserState);
+    void window.verbBrowser.getPulseSnapshot().then(setPulseSnapshot);
+    void window.verbBrowser.getAssistantSnapshot().then(setAssistantSnapshot);
+
     const unsubState = window.verbBrowser.onStateChanged(setBrowserState);
+    const unsubPulse = window.verbBrowser.onPulseSnapshot(setPulseSnapshot);
+    const unsubAssistantSnap = window.verbBrowser.onAssistantSnapshot(setAssistantSnapshot);
+    const unsubStream = window.verbBrowser.onAssistantStream((ev) => {
+      if (ev.phase === 'delta' && ev.delta) {
+        appendStreamDelta(ev.messageId, ev.delta);
+      } else {
+        clearStreamDelta(ev.messageId);
+      }
+    });
     const unsubFocus = window.verbBrowser.onUiFocus((target) => {
       if (target === 'palette') setCommandPaletteOpen(true);
+      if (target === 'intelligence-open') setSidebarOpen(true);
+      if (target === 'intelligence-toggle') toggleSidebar();
     });
     const unsubPanel = window.verbBrowser.onOpenPanel((panel) => {
       setActivePanel(panel);
@@ -43,11 +70,25 @@ export function App() {
 
     return () => {
       unsubState();
+      unsubPulse();
+      unsubAssistantSnap();
+      unsubStream();
       unsubFocus();
       unsubPanel();
       window.removeEventListener('verb:intent-feedback', onFeedback);
     };
-  }, [setBrowserState, setCommandPaletteOpen, setActivePanel, setIntentFeedback]);
+  }, [
+    setBrowserState,
+    setPulseSnapshot,
+    setAssistantSnapshot,
+    appendStreamDelta,
+    clearStreamDelta,
+    setSidebarOpen,
+    toggleSidebar,
+    setCommandPaletteOpen,
+    setActivePanel,
+    setIntentFeedback,
+  ]);
 
   useEffect(() => {
     if (!browserState) return;
@@ -81,16 +122,19 @@ export function App() {
       (showFind ? 40 : 0) +
       (showSplitBar ? 30 : 0);
     const leftOffset = isVertical ? 232 : 0;
+    const rightOffset = sidebarOpen && !browserState.isFullscreen ? sidebarWidth : 0;
 
     void window.verbBrowser.setLayoutInsets({
       topOffset,
       leftOffset,
-      rightOffset: 0,
+      rightOffset,
       modalOpen: commandPaletteOpen || activePanel !== null,
     });
   }, [
     browserState,
     showBookmarksBar,
+    sidebarOpen,
+    sidebarWidth,
     commandPaletteOpen,
     activePanel,
     intentFeedback,
@@ -99,6 +143,11 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        toggleSidebar();
+        return;
+      }
       if (e.ctrlKey && e.key === 'Tab') {
         e.preventDefault();
         void window.verbBrowser.submitIntent(e.shiftKey ? 'previous tab' : 'next tab');
@@ -179,10 +228,12 @@ export function App() {
           readerActive={Boolean(browserState.readerArticle?.available)}
           activeProfile={browserState.activeProfile}
           isPrivateWindow={browserState.isPrivateWindow}
+          intelligenceOpen={sidebarOpen}
           feedback={intentFeedback}
           onClearFeedback={() => setIntentFeedback(null)}
           onOpenPalette={() => setCommandPaletteOpen(true)}
           onOpenPanel={setActivePanel}
+          onToggleIntelligence={toggleSidebar}
         />
 
         {showBookmarksBar && (
@@ -289,6 +340,21 @@ export function App() {
           <div className="flex-1" aria-label="Webpage viewport container" />
         )}
       </div>
+
+      {!browserState.isFullscreen && (
+        <IntelligenceSidebar
+          open={sidebarOpen}
+          width={sidebarWidth}
+          snapshot={assistantSnapshot}
+          pulseSnapshot={pulseSnapshot}
+          tabs={browserState.tabs}
+          activeTabId={browserState.activeTabId}
+          streamingTextByMessageId={streamingTextByMessageId}
+          onClose={() => setSidebarOpen(false)}
+          onWidthChange={setSidebarWidth}
+          onOpenPanel={setActivePanel}
+        />
+      )}
 
       {commandPaletteOpen && (
         <CommandPalette

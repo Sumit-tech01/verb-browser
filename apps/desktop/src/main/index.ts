@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VerbDatabase } from '@verb/database';
+import { AssistantService, routeAskIntentToAssistant } from '@verb/intelligence';
 import { isTrustedChromeSender, sanitizeUntrustedFilename } from '@verb/security';
 import { SessionManager } from '@verb/session-manager';
 import {
@@ -12,6 +13,15 @@ import {
   AiRequestIdSchema,
   AiUpdateSettingsSchema,
   AssignGroupInputSchema,
+  AssistantAttachTabsSchema,
+  AssistantConversationCreateSchema,
+  AssistantConversationIdSchema,
+  AssistantConversationRenameSchema,
+  AssistantLensInvokeSchema,
+  AssistantPrefsPatchSchema,
+  AssistantRemoveSourceSchema,
+  AssistantRequestIdSchema,
+  AssistantSendMessageSchema,
   BookmarkCreateSchema,
   BookmarkFolderCreateSchema,
   BookmarkIdSchema,
@@ -61,6 +71,7 @@ const controllers = new Map<number, BrowserWindowController>();
 let db: VerbDatabase;
 let settingsStore: SettingsStore;
 let pulseService: VerbPulseService;
+let assistantService: AssistantService;
 const sessionManager = new SessionManager();
 
 function broadcastPulseToAll(): void {
@@ -113,6 +124,32 @@ function createWindow(
     },
     onClosed: (winId) => {
       controllers.delete(winId);
+    },
+    onAskIntent: async (windowCtrl, intent, activeTabId) => {
+      windowCtrl.openIntelligenceSidebar(true);
+      await routeAskIntentToAssistant(assistantService, {
+        profileId: windowCtrl.getActiveProfileId(),
+        isPrivateWindow: windowCtrl.isPrivateWindow,
+        intent,
+        activeTabId,
+        allTabIds: windowCtrl.listTabs().map((t) => t.id),
+      });
+    },
+    onLensInvoke: async (windowCtrl, tabId, action, selectedText, targetLanguage) => {
+      windowCtrl.openIntelligenceSidebar(true);
+      await assistantService.invokeLens(
+        windowCtrl.getActiveProfileId(),
+        windowCtrl.isPrivateWindow,
+        {
+          action,
+          selectedText,
+          tabId,
+          targetLanguage,
+        }
+      );
+    },
+    onPrivateWindowDisposed: (profileId) => {
+      assistantService?.clearPrivateWindowMemory(profileId);
     },
   });
   controllers.set(ctrl.windowId, ctrl);
@@ -275,8 +312,8 @@ function registerIpcHandlers(): void {
 
   // ---- Navigation, Intent, Zoom, Find ----
   ipcMain.handle('verb:intent:submit', async (event, raw) => {
-    const { input, tabId } = NavigateInputSchema.parse(raw);
-    return await resolveTrustedController(event).submitIntent(input, tabId);
+    const { input, tabId, mode } = NavigateInputSchema.parse(raw);
+    return await resolveTrustedController(event).submitIntent(input, tabId, mode);
   });
   ipcMain.handle('verb:nav:back', (event) => {
     resolveTrustedController(event).goBack();
@@ -715,6 +752,173 @@ function registerIpcHandlers(): void {
     await pulseService.cancelDiagnostic(requestId);
     return { ok: true };
   });
+
+  // ---- Phase 4: Verb Intelligence & Context Engine ----
+  ipcMain.handle('verb:intelligence:snapshot', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    return await assistantService.getSnapshot(ctrl.getActiveProfileId(), ctrl.isPrivateWindow);
+  });
+  ipcMain.handle('verb:intelligence:prefs-update', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const patch = AssistantPrefsPatchSchema.parse(raw);
+    return await assistantService.updatePreferences(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      patch
+    );
+  });
+  ipcMain.handle('verb:intelligence:conv-create', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AssistantConversationCreateSchema.parse(raw ?? {});
+    return await assistantService.createConversation(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      input
+    );
+  });
+  ipcMain.handle('verb:intelligence:conv-select', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { conversationId } = AssistantConversationIdSchema.parse(raw);
+    return await assistantService.selectConversation(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      conversationId
+    );
+  });
+  ipcMain.handle('verb:intelligence:conv-rename', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { conversationId, title } = AssistantConversationRenameSchema.parse(raw);
+    return await assistantService.renameConversation(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      conversationId,
+      title
+    );
+  });
+  ipcMain.handle('verb:intelligence:conv-delete', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { conversationId } = AssistantConversationIdSchema.parse(raw);
+    return await assistantService.deleteConversation(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      conversationId
+    );
+  });
+  ipcMain.handle('verb:intelligence:conv-clear', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    return await assistantService.clearConversations(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow
+    );
+  });
+  ipcMain.handle('verb:intelligence:conv-export', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { conversationId } = AssistantConversationIdSchema.parse(raw);
+    const { filename, markdown } = assistantService.exportConversation(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      conversationId
+    );
+    const safeName = sanitizeUntrustedFilename(filename, 'verb-conversation.md');
+    const chosen = await dialog.showSaveDialog(ctrl.win, {
+      defaultPath: safeName,
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (chosen.canceled || !chosen.filePath) return { saved: false };
+    fs.writeFileSync(chosen.filePath, markdown, 'utf8');
+    return { saved: true, path: chosen.filePath };
+  });
+  ipcMain.handle('verb:intelligence:send', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AssistantSendMessageSchema.parse(raw);
+    return await assistantService.sendMessage(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      input
+    );
+  });
+  ipcMain.handle('verb:intelligence:stop', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const parsed = raw ? AssistantRequestIdSchema.safeParse(raw) : null;
+    return await assistantService.stopRequest(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      parsed?.success ? parsed.data.requestId : undefined
+    );
+  });
+  ipcMain.handle('verb:intelligence:regenerate', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { conversationId } = AssistantConversationIdSchema.parse(raw);
+    return await assistantService.regenerateLastResponse(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      conversationId
+    );
+  });
+  ipcMain.handle('verb:intelligence:attach-tabs', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AssistantAttachTabsSchema.parse(raw);
+    return await assistantService.attachTabs(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      input
+    );
+  });
+  ipcMain.handle('verb:intelligence:attach-selection', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    const activeId = ctrl.getState().activeTabId;
+    if (!activeId) {
+      throw new Error('No active webpage tab to read selected text from.');
+    }
+    const sel = await ctrl.extractTabSelectionText(activeId);
+    if (!sel.trim()) {
+      throw new Error('Highlight text on the webpage first before invoking Verb Lens.');
+    }
+    ctrl.openIntelligenceSidebar(true);
+    return await assistantService.invokeLens(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      { action: 'ask', selectedText: sel.trim(), tabId: activeId }
+    );
+  });
+  ipcMain.handle('verb:intelligence:source-remove', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const { sourceId } = AssistantRemoveSourceSchema.parse(raw);
+    return await assistantService.removeSource(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      sourceId
+    );
+  });
+  ipcMain.handle('verb:intelligence:source-clear', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    return await assistantService.clearSources(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow
+    );
+  });
+  ipcMain.handle('verb:intelligence:source-refresh', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    return await assistantService.refreshStaleSources(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow
+    );
+  });
+  ipcMain.handle('verb:intelligence:lens', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = AssistantLensInvokeSchema.parse(raw);
+    ctrl.openIntelligenceSidebar(true);
+    return await assistantService.invokeLens(
+      ctrl.getActiveProfileId(),
+      ctrl.isPrivateWindow,
+      {
+        action: input.action,
+        selectedText: input.selectedText,
+        tabId: input.tabId ?? null,
+        targetLanguage: input.targetLanguage,
+      }
+    );
+  });
 }
 
 app.whenReady().then(() => {
@@ -727,6 +931,72 @@ app.whenReady().then(() => {
     path.join(__dirname, 'ai-worker.js'),
     broadcastPulseToAll
   );
+
+  assistantService = new AssistantService({
+    database: db,
+    aiRuntime: pulseService.getRuntimeManager(),
+    liveTabs: {
+      listLiveTabs: (profileId, includePrivate) => {
+        const tabs: Array<{
+          id: string;
+          profileId: string;
+          isPrivate: boolean;
+          navigationEpoch: number;
+          url: string;
+          title: string;
+        }> = [];
+        for (const ctrl of controllers.values()) {
+          if (ctrl.win.isDestroyed()) continue;
+          if (ctrl.getActiveProfileId() !== profileId) continue;
+          if (ctrl.isPrivateWindow && !includePrivate) continue;
+          for (const t of ctrl.listTabs()) {
+            tabs.push({
+              id: t.id,
+              profileId,
+              isPrivate: t.isPrivate,
+              navigationEpoch: t.navigationEpoch,
+              url: t.url,
+              title: t.title,
+            });
+          }
+        }
+        return tabs;
+      },
+      extractPageSnapshot: async (tabId) => {
+        for (const ctrl of controllers.values()) {
+          if (ctrl.win.isDestroyed()) continue;
+          if (ctrl.listTabs().some((t) => t.id === tabId)) {
+            return await ctrl.extractTabContextSnapshot(tabId);
+          }
+        }
+        return null;
+      },
+      extractSelectionText: async (tabId) => {
+        for (const ctrl of controllers.values()) {
+          if (ctrl.win.isDestroyed()) continue;
+          if (ctrl.listTabs().some((t) => t.id === tabId)) {
+            return await ctrl.extractTabSelectionText(tabId);
+          }
+        }
+        return '';
+      },
+    },
+    onStreamEvent: (streamEvent) => {
+      for (const ctrl of controllers.values()) {
+        if (ctrl.win.isDestroyed()) continue;
+        if (ctrl.getActiveProfileId() !== streamEvent.profileId) continue;
+        ctrl.win.webContents.send('verb:intelligence:stream', streamEvent);
+      }
+    },
+    onSnapshotChanged: (profileId, isPrivateWindow, snap) => {
+      for (const ctrl of controllers.values()) {
+        if (ctrl.win.isDestroyed()) continue;
+        if (ctrl.getActiveProfileId() !== profileId) continue;
+        if (ctrl.isPrivateWindow !== isPrivateWindow) continue;
+        ctrl.win.webContents.send('verb:intelligence:snapshot', snap);
+      }
+    },
+  });
 
   registerApplicationMenu();
   registerIpcHandlers();
