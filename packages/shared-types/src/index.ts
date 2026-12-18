@@ -1344,6 +1344,18 @@ export interface AgentPlanStep {
   targetOrigin?: string;
   requiresApproval: boolean;
   completed: boolean;
+  // 9D: Workflow control metadata
+  whenMet?: string;  // verification predicate ID that must pass
+  elseStepIndex?: number;  // step to jump to when condition fails
+  loopMaxIterations?: number;  // max iterations for bounded loops
+  loopCurrentIteration?: number;  // tracked by executor
+  inputVariables?: Record<string, unknown>;  // parameters passed to step execution
+  outputVariable?: string;  // name of variable to store result as
+  waitFor?: string;  // verification predicate ID to wait for before executing
+  timeoutMs?: number;  // maximum time to wait/execute before giving up
+  retry?: { maxAttempts: number; delayMs: number };  // retry policy
+  onFailure?: string;  // stepIndex to jump to on failure
+  checkpointId?: string;  // identification for checkpoint save/restore
 }
 
 export interface AgentPlan {
@@ -1360,6 +1372,14 @@ export interface AgentPlan {
   requiresUserReview: boolean;
   createdAt: number;
   revision: number;
+  // 9D: Workflow execution metadata
+  variables: Record<string, unknown>;  // global workflow variables
+  inputParameters: Record<string, unknown>;  // parameters passed at execution start
+  outputMapping: Record<string, string>;  // maps output variable names to step references
+  executionHistory: { stepIndex: number; status: 'completed' | 'failed' | 'skipped' | 'approved'; timestamp: number }[];  // execution history
+  currentCheckpoint: string | null;  // last checkpoint ID
+  maxLoopIterations: number;  // global bounded loop limit
+  onGlobalFailure: 'cancel' | 'retry' | 'branch';  // default failure behavior
 }
 
 export interface AgentApprovalRequest {
