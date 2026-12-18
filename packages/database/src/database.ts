@@ -170,12 +170,16 @@ export class VerbDatabase {
     this.db.exec('PRAGMA busy_timeout = 3000;');
   }
 
-  init(): { appliedMigrations: number[]; integrityOk: boolean } {
+  async init(): Promise<{ appliedMigrations: number[]; integrityOk: boolean }> {
     const integrity = this.checkIntegrity();
     if (!integrity.ok) {
       throw new Error(`SQLite integrity check failed: ${integrity.detail}`);
     }
-    const appliedMigrations = runMigrations(this.db);
+
+    // Ensure base schema (schema_migrations table) exists before running migrations
+    await this.db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);');
+
+    const appliedMigrations = await runMigrations(this.db);
     this.seedDefaultsIfEmpty();
     return { appliedMigrations, integrityOk: true };
   }

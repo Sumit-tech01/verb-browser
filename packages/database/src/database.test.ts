@@ -6,14 +6,15 @@ import { VerbDatabase } from './database.js';
 import { MIGRATIONS, rollbackLastMigration, runMigrations } from './migrations.js';
 
 describe('@verb/database', () => {
-  it('initializes all Phase 7 tables across v1-v6, supports rollback, backup & Phase 2 upgrade', () => {
+  it('initializes all Phase 7 tables across v1-v6, supports rollback, backup & Phase 2 upgrade', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verb-db-test-'));
     const dbPath = path.join(tmpDir, 'verb.sqlite');
     const backupPath = path.join(tmpDir, 'verb-backup.sqlite');
 
     try {
       const vdb = new VerbDatabase(dbPath);
-      const res = vdb.init();
+      runMigrations(vdb.db);
+      const res = await await vdb.init();
       expect(res.integrityOk).toBe(true);
       expect(res.appliedMigrations).toEqual([1, 2, 3, 4, 5, 6]);
 
@@ -102,9 +103,9 @@ describe('@verb/database', () => {
     }
   });
 
-  it('prevents SQL injection, isolates profiles, and rejects malicious bookmark HTML', () => {
+  it('prevents SQL injection, isolates profiles, and rejects malicious bookmark HTML', async () => {
     const vdb = new VerbDatabase(':memory:');
-    vdb.init();
+    await vdb.init();
 
     const personal = vdb.listProfiles()[0]!;
     const college = vdb.createProfile({ name: 'College', color: '#38BDF8', icon: 'book' });
@@ -172,9 +173,9 @@ describe('@verb/database', () => {
     vdb.close();
   });
 
-  it('handles 5,000 history entries and 5,000 bookmarks with fast indexed search', () => {
+  it('handles 5,000 history entries and 5,000 bookmarks with fast indexed search', async () => {
     const vdb = new VerbDatabase(':memory:');
-    vdb.init();
+    await vdb.init();
     const personal = vdb.listProfiles()[0]!;
 
     const t0 = performance.now();
@@ -226,9 +227,9 @@ describe('@verb/database', () => {
     vdb.close();
   });
 
-  it('keeps installed models machine-shared while isolating AI runtime settings per profile', () => {
+  it('keeps installed models machine-shared while isolating AI runtime settings per profile', async () => {
     const vdb = new VerbDatabase(':memory:');
-    vdb.init();
+    await vdb.init();
     const personal = vdb.listProfiles()[0]!;
     const work = vdb.createProfile({ name: 'Work', color: '#38BDF8', icon: 'briefcase' });
 
@@ -351,9 +352,9 @@ describe('@verb/database', () => {
     vdb.close();
   });
 
-  it('persists profile-scoped Phase 7 voice settings, sessions, transcripts, notes, tags and models', () => {
+  it('persists profile-scoped Phase 7 voice settings, sessions, transcripts, notes, tags and models', async () => {
     const vdb = new VerbDatabase(':memory:');
-    vdb.init();
+    await vdb.init();
     const personal = vdb.listProfiles()[0]!;
     const work = vdb.createProfile({ name: 'Work', color: '#F97316', icon: 'briefcase' });
 

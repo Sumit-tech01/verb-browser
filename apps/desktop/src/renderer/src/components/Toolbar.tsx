@@ -51,6 +51,7 @@ interface ToolbarProps {
   onOpenPanel: (panel: ActivePanelId) => void;
   onToggleIntelligence: () => void;
   onToggleAutopilot: () => void;
+  onToggleAutomation: () => void;
 }
 
 export function Toolbar({
@@ -63,6 +64,7 @@ export function Toolbar({
   isPrivateWindow,
   intelligenceOpen,
   autopilotOpen,
+  automationOpen,
   agentRunning,
   feedback,
   onClearFeedback,

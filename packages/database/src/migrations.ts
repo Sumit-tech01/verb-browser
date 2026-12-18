@@ -519,7 +519,10 @@ export const MIGRATIONS: Migration[] = [
 ];
 
 export function runMigrations(db: DatabaseSync, fromVersion = 0): number[] {
-  const appliedRows = db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>;
+  const tableCheck = db.prepare('SELECT name FROM sqlite_master WHERE type=\'table\' AND name=\'schema_migrations\'');
+  const exists = tableCheck.get() !== undefined;
+  
+  let appliedRows: Array<{ version: number }> = exists ? db.prepare('SELECT version FROM schema_migrations').all() : [];
   const appliedSet = new Set(appliedRows.map((r) => r.version));
   const migrationsToRun = [...MIGRATIONS].sort((a, b) => a.version - b.version).filter(mig => !appliedSet.has(mig.version) && mig.version > fromVersion);
 

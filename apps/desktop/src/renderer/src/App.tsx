@@ -25,6 +25,7 @@ import {
 
 const IS_MAC = navigator.userAgent.includes('Macintosh');
 const AGENT_TERMINAL_STATES = new Set([
+  'automation',
   'completed',
   'partially_completed',
   'failed',
@@ -39,6 +40,7 @@ export function App() {
     pulseSnapshot,
     assistantSnapshot,
     autopilotSnapshot,
+    automationSnapshot,
     streamingTextByMessageId,
     sidebarOpen,
     sidebarMode,
@@ -50,6 +52,7 @@ export function App() {
     setPulseSnapshot,
     setAssistantSnapshot,
     setAutopilotSnapshot,
+    setAutomationSnapshot,
     appendStreamDelta,
     clearStreamDelta,
     setSidebarOpen,
@@ -214,6 +217,11 @@ export function App() {
       if (mod && e.shiftKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         toggleSidebar('autopilot');
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        toggleSidebar('automation');
         return;
       }
       if (e.ctrlKey && e.key === 'Tab') {
@@ -490,6 +498,24 @@ export function App() {
           onWidthChange={setSidebarWidth}
           onSwitchToIntelligence={() => setSidebarOpen(true, 'intelligence')}
         />
+      )}
+
+      {!browserState.isFullscreen && sidebarMode === 'automation' && (
+        <div className="bg-white rounded-lg p-4 shadow-sm max-w-sm">
+          <h3 className="text-sm font-medium text-muted-foreground mb-2">Automation Studio</h3>
+          <button
+            onClick={() => window.verbBrowser.workflowEditorRun()}
+            className="w-full py-2 px-3 rounded border bg-[var(--verb-primary)] text-sm text-white mb-2 hover:bg-[var(--verb-primary-hover)]"
+          >
+            Run Workflow
+          </button>
+          <button
+            onClick={() => window.verbBrowser.workflowEditorNew()}
+            className="w-full py-2 px-3 rounded border bg-[var(--verb-secondary)] text-sm text-white mb-2 hover:bg-[var(--verb-secondary-hover)]"
+          >
+            New Workflow
+          </button>
+        </div>
       )}
 
       {commandPaletteOpen && (
