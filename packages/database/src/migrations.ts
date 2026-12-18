@@ -538,6 +538,92 @@ export const MIGRATIONS: Migration[] = [
       DROP TABLE IF EXISTS site_ai_policies;
     `,
   },
+  {
+    version: 6,
+    name: '006_local_voice',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS voice_settings (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        settings_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS voice_sessions (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        mode TEXT NOT NULL,
+        language TEXT NOT NULL,
+        state TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        turn_count INTEGER NOT NULL DEFAULT 0,
+        error TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS voice_transcripts (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES voice_sessions(id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        text TEXT NOT NULL,
+        language TEXT NOT NULL,
+        status TEXT NOT NULL,
+        route_kind TEXT,
+        route_label TEXT,
+        latency_ms INTEGER,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS voice_notes (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        transcript TEXT NOT NULL,
+        language TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        source_url TEXT,
+        audio_file_path TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS voice_note_tags (
+        note_id TEXT NOT NULL REFERENCES voice_notes(id) ON DELETE CASCADE,
+        tag TEXT NOT NULL,
+        PRIMARY KEY (note_id, tag)
+      );
+
+      CREATE TABLE IF NOT EXISTS installed_voice_models (
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        model_id TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        installed_at INTEGER NOT NULL,
+        verified_at INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, model_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_voice_sessions_profile_time ON voice_sessions(profile_id, started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_voice_transcripts_session ON voice_transcripts(session_id, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_voice_transcripts_profile_time ON voice_transcripts(profile_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_voice_notes_profile_time ON voice_notes(profile_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_voice_note_tags_tag ON voice_note_tags(tag, note_id);
+    `,
+    downSql: `
+      DROP INDEX IF EXISTS idx_voice_note_tags_tag;
+      DROP INDEX IF EXISTS idx_voice_notes_profile_time;
+      DROP INDEX IF EXISTS idx_voice_transcripts_profile_time;
+      DROP INDEX IF EXISTS idx_voice_transcripts_session;
+      DROP INDEX IF EXISTS idx_voice_sessions_profile_time;
+      DROP TABLE IF EXISTS installed_voice_models;
+      DROP TABLE IF EXISTS voice_note_tags;
+      DROP TABLE IF EXISTS voice_notes;
+      DROP TABLE IF EXISTS voice_transcripts;
+      DROP TABLE IF EXISTS voice_sessions;
+      DROP TABLE IF EXISTS voice_settings;
+    `,
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): number[] {

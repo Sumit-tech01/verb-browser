@@ -60,7 +60,7 @@ export interface WindowControllerOptions {
     intent: Extract<IntentResult, { kind: 'act' }>
   ) => Promise<void>;
   onTabNavigated?: (ctrl: BrowserWindowController, tabId: string, url: string) => void;
-  onProfileChanged?: (nextProfileId: string) => void;
+  onProfileChanged?: (nextProfileId: string, ctrl: BrowserWindowController) => void;
   onTabClosed?: (profileId: string, tabId: string) => void;
   onGetGuardState?: () => { safeMode: boolean; lockdownActive: boolean };
 }
@@ -702,7 +702,7 @@ export class BrowserWindowController {
     this.closeReaderMode();
     this.closeSplitView();
     this.tabManager.disposeAll();
-    this.opts.onProfileChanged?.(target.id);
+    this.opts.onProfileChanged?.(target.id, this);
 
     this.activeProfile = target;
     const workspaces = this.opts.db.listWorkspaces(target.id);

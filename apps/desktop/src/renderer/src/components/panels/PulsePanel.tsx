@@ -7,6 +7,7 @@ import {
   Download,
   HardDrive,
   Loader2,
+  Mic as MicIcon,
   Play,
   RefreshCw,
   Square,
@@ -20,6 +21,14 @@ import type {
   ModelRegistryEntry,
   VerbPulseSnapshot,
 } from '@verb/shared-types';
+import { useBrowserStore } from '../../store/useBrowserStore.js';
+import { VoiceModelCatalog } from '../VoiceModelCatalog.js';
+import {
+  cancelVoiceModelDownloadAction,
+  deleteVoiceModelAction,
+  downloadVoiceModelAction,
+  refreshVoiceSnapshot,
+} from '../../voice/voice-actions.js';
 
 type PulseSubTab = 'overview' | 'models' | 'diagnostic' | 'wizard';
 type StructuredDiagMode =
@@ -40,6 +49,10 @@ function formatBytes(bytes: number | null | undefined): string {
 
 export function PulsePanel({ state }: { state: BrowserWindowState }) {
   const [snapshot, setSnapshot] = useState<VerbPulseSnapshot | null>(null);
+  const voiceSnapshot = useBrowserStore((s) => s.voiceSnapshot);
+  useEffect(() => {
+    if (!voiceSnapshot) void refreshVoiceSnapshot();
+  }, [voiceSnapshot]);
   const [subTab, setSubTab] = useState<PulseSubTab>('overview');
   const [refreshingHw, setRefreshingHw] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -536,6 +549,63 @@ export function PulsePanel({ state }: { state: BrowserWindowState }) {
       {/* TAB 2: MODELS & DOWNLOADS */}
       {subTab === 'models' && (
         <div className="space-y-4">
+          <section
+            className="p-3 rounded-lg border space-y-2"
+            style={{ backgroundColor: 'var(--verb-bg)', borderColor: 'var(--verb-border)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold flex items-center gap-1.5">
+                  <MicIcon className="w-3.5 h-3.5 text-[#A3E635]" /> Voice Models — Local Speech
+                  Recognition (Whisper / MIT)
+                </div>
+                <div className="text-[11px] text-[var(--verb-text-muted)]">
+                  Profile-scoped local speech models with size + SHA-256 verification. No paid
+                  speech APIs; voice works offline once a verified model is present locally.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshVoiceSnapshot()}
+                className="h-7 w-7 inline-flex items-center justify-center rounded-md border shrink-0"
+                style={{ borderColor: 'var(--verb-border)' }}
+                title="Refresh voice models"
+                aria-label="Refresh voice models"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {voiceSnapshot ? (
+              <VoiceModelCatalog
+                catalog={voiceSnapshot.modelCatalog}
+                installed={voiceSnapshot.installedModels}
+                downloads={voiceSnapshot.downloads}
+                disabled={
+                  voiceSnapshot.isPrivateWindow ||
+                  voiceSnapshot.safeMode ||
+                  voiceSnapshot.lockdownActive ||
+                  !voiceSnapshot.settings.enabled
+                }
+                disabledReason={
+                  voiceSnapshot.isPrivateWindow
+                    ? 'Voice models are disabled in Private Windows.'
+                    : voiceSnapshot.safeMode || voiceSnapshot.lockdownActive
+                      ? 'Voice models are disabled during Safe Mode / Emergency Lockdown.'
+                      : !voiceSnapshot.settings.enabled
+                        ? 'Enable Voice in the Verb Voice panel to manage models.'
+                        : undefined
+                }
+                onDownload={(modelId) => void downloadVoiceModelAction(modelId)}
+                onCancel={(modelId) => void cancelVoiceModelDownloadAction(modelId)}
+                onDelete={(modelId) => void deleteVoiceModelAction(modelId)}
+              />
+            ) : (
+              <div className="text-[11px] text-[var(--verb-text-muted)]">
+                Loading local voice model status…
+              </div>
+            )}
+          </section>
+
           {snapshot.downloads.length > 0 && (
             <section
               className="p-3 rounded-lg border space-y-2"

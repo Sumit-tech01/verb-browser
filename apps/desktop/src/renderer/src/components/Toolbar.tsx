@@ -11,6 +11,7 @@ import {
   Download,
   History,
   Lock,
+  Mic,
   Moon,
   PanelLeft,
   RotateCw,
@@ -379,6 +380,16 @@ export function Toolbar({
               className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"
             />
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenPanel('voice')}
+          className="h-7 w-7 inline-flex items-center justify-center rounded-md hover:bg-[var(--verb-surface-elevated)] text-[var(--verb-text-muted)] hover:text-[#A3E635]"
+          title="Verb Voice — Local Voice, Dictation, Notes & Read Aloud"
+          aria-label="Verb Voice"
+        >
+          <Mic className="w-4 h-4" />
         </button>
 
         <button

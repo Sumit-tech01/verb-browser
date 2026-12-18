@@ -41,6 +41,15 @@ import type {
   PrivacySettings,
   VerbLensAction,
   VerbPulseSnapshot,
+  VoiceAudioChunkPayload,
+  VoiceEvent,
+  VoiceLanguage,
+  VoiceNoteRecord,
+  VoiceResolvedLanguage,
+  VoiceSessionMode,
+  VoiceSessionState,
+  VoiceSettings,
+  VoiceSnapshot,
   WorkspaceRecord,
   WriteTone,
 } from '@verb/shared-types';
@@ -372,8 +381,89 @@ export interface VerbBrowserAPI {
     actualArtifactSha256?: string;
   }) => Promise<ManifestVerifyResult>;
 
+  // Phase 7: Local Voice, Dictation, Notes & Read Aloud
+  getVoiceSnapshot: () => Promise<VoiceSnapshot>;
+  updateVoiceSettings: (patch: Partial<VoiceSettings>) => Promise<VoiceSnapshot>;
+  startVoiceSession: (input: {
+    mode: VoiceSessionMode;
+    language?: VoiceLanguage;
+    trigger?: 'ui' | 'shortcut' | 'push_to_talk';
+  }) => Promise<VoiceSnapshot>;
+  reportVoicePermission: (input: {
+    sessionId: string;
+    granted: boolean;
+    error?: string;
+  }) => Promise<VoiceSnapshot>;
+  sendVoiceAudioChunk: (input: VoiceAudioChunkPayload) => Promise<{
+    accepted: boolean;
+    state: VoiceSessionState;
+  }>;
+  stopVoiceSession: (sessionId: string) => Promise<VoiceSnapshot>;
+  interruptVoice: (input?: {
+    sessionId?: string | null;
+    reason?: 'user_interrupt' | 'stop_command' | 'ui';
+  }) => Promise<VoiceSnapshot>;
+  setVoiceMuted: (muted: boolean) => Promise<VoiceSnapshot>;
+  setVoicePushToTalk: (held: boolean) => Promise<VoiceSnapshot>;
+  sendVoiceText: (input: {
+    sessionId?: string;
+    text: string;
+    language?: VoiceLanguage;
+    submit?: boolean;
+  }) => Promise<VoiceSnapshot>;
+  readAloudVoice: (input: {
+    text?: string;
+    source?: 'selection' | 'article' | 'text';
+    language?: VoiceLanguage;
+    voice?: string;
+    rate?: number;
+  }) => Promise<VoiceSnapshot>;
+  notifyVoicePlaybackDone: (input: {
+    sessionId?: string;
+    requestId?: string;
+  }) => Promise<VoiceSnapshot>;
+  stopVoiceNotesRecording: (input: {
+    sessionId: string;
+    title?: string;
+    saveAudio?: boolean;
+    tags?: string[];
+  }) => Promise<{ note: VoiceNoteRecord | null; text: string; snapshot: VoiceSnapshot }>;
+  stopVoiceDictation: (input: {
+    sessionId: string;
+    save?: boolean;
+  }) => Promise<{ text: string; note: VoiceNoteRecord | null; snapshot: VoiceSnapshot }>;
+  listVoiceNotes: (filter?: {
+    query?: string;
+    tag?: string;
+    limit?: number;
+  }) => Promise<VoiceNoteRecord[]>;
+  createVoiceNote: (input: {
+    title?: string;
+    transcript: string;
+    language?: VoiceResolvedLanguage;
+    durationMs?: number;
+    tags?: string[];
+    sourceUrl?: string | null;
+  }) => Promise<{ note: VoiceNoteRecord | null; snapshot: VoiceSnapshot }>;
+  updateVoiceNote: (input: {
+    noteId: string;
+    title?: string;
+    transcript?: string;
+    tags?: string[];
+  }) => Promise<{ note: VoiceNoteRecord | null; snapshot: VoiceSnapshot }>;
+  deleteVoiceNote: (noteId: string) => Promise<{ deleted: boolean; snapshot: VoiceSnapshot }>;
+  exportVoiceNote: (input: {
+    noteId: string;
+    format?: 'markdown' | 'text';
+  }) => Promise<{ saved: boolean; path?: string }>;
+  downloadVoiceModel: (modelId: string) => Promise<VoiceSnapshot>;
+  cancelVoiceModelDownload: (modelId: string) => Promise<VoiceSnapshot>;
+  deleteVoiceModel: (modelId: string) => Promise<VoiceSnapshot>;
+  clearVoiceHistory: (includeNotes?: boolean) => Promise<VoiceSnapshot>;
+
   // Events
   onGuardSnapshot: (cb: (snap: SecurityGuardSnapshot) => void) => () => void;
+  onVoiceEvent: (cb: (event: VoiceEvent) => void) => () => void;
   onStateChanged: (cb: (state: BrowserWindowState) => void) => () => void;
   onUiFocus: (
     cb: (
@@ -385,6 +475,13 @@ export interface VerbBrowserAPI {
         | 'intelligence-toggle'
         | 'autopilot-open'
         | 'autopilot-toggle'
+        | 'voice-toggle'
+        | 'voice-push-to-talk'
+        | 'voice-dictation'
+        | 'voice-notes'
+        | 'voice-read-aloud'
+        | 'voice-mute'
+        | 'voice-stop'
     ) => void
   ) => () => void;
   onOpenPanel: (cb: (panel: ActivePanelId) => void) => () => void;
@@ -563,10 +660,49 @@ const api: VerbBrowserAPI = {
   clearSecurityAuditLog: () => ipcRenderer.invoke('verb:guard:audit-clear'),
   verifyReleaseManifest: (input) => ipcRenderer.invoke('verb:guard:manifest-verify', input),
 
+  getVoiceSnapshot: () => ipcRenderer.invoke('verb:voice:snapshot'),
+  updateVoiceSettings: (patch) =>
+    ipcRenderer.invoke('verb:voice:settings-update', patch),
+  startVoiceSession: (input) => ipcRenderer.invoke('verb:voice:session-start', input),
+  reportVoicePermission: (input) =>
+    ipcRenderer.invoke('verb:voice:permission-report', input),
+  sendVoiceAudioChunk: (input) => ipcRenderer.invoke('verb:voice:audio-chunk', input),
+  stopVoiceSession: (sessionId) =>
+    ipcRenderer.invoke('verb:voice:session-stop', { sessionId }),
+  interruptVoice: (input) => ipcRenderer.invoke('verb:voice:interrupt', input ?? {}),
+  setVoiceMuted: (muted) => ipcRenderer.invoke('verb:voice:mute', { muted }),
+  setVoicePushToTalk: (held) => ipcRenderer.invoke('verb:voice:push-to-talk', { held }),
+  sendVoiceText: (input) => ipcRenderer.invoke('verb:voice:text-input', input),
+  readAloudVoice: (input) => ipcRenderer.invoke('verb:voice:read-aloud', input),
+  notifyVoicePlaybackDone: (input) =>
+    ipcRenderer.invoke('verb:voice:playback-done', input ?? {}),
+  stopVoiceNotesRecording: (input) =>
+    ipcRenderer.invoke('verb:voice:notes-stop', input),
+  stopVoiceDictation: (input) => ipcRenderer.invoke('verb:voice:dictation-stop', input),
+  listVoiceNotes: (filter) => ipcRenderer.invoke('verb:voice:notes-list', filter ?? {}),
+  createVoiceNote: (input) => ipcRenderer.invoke('verb:voice:notes-create', input),
+  updateVoiceNote: (input) => ipcRenderer.invoke('verb:voice:notes-update', input),
+  deleteVoiceNote: (noteId) => ipcRenderer.invoke('verb:voice:notes-delete', { noteId }),
+  exportVoiceNote: (input) => ipcRenderer.invoke('verb:voice:notes-export', input),
+  downloadVoiceModel: (modelId) =>
+    ipcRenderer.invoke('verb:voice:model-download', { modelId }),
+  cancelVoiceModelDownload: (modelId) =>
+    ipcRenderer.invoke('verb:voice:model-download-cancel', { modelId }),
+  deleteVoiceModel: (modelId) =>
+    ipcRenderer.invoke('verb:voice:model-delete', { modelId }),
+  clearVoiceHistory: (includeNotes) =>
+    ipcRenderer.invoke('verb:voice:clear-history', { includeNotes: Boolean(includeNotes) }),
+
   onGuardSnapshot: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, snap: SecurityGuardSnapshot) => cb(snap);
     ipcRenderer.on('verb:guard:snapshot', listener);
     return () => ipcRenderer.removeListener('verb:guard:snapshot', listener);
+  },
+
+  onVoiceEvent: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: VoiceEvent) => cb(event);
+    ipcRenderer.on('verb:voice:event', listener);
+    return () => ipcRenderer.removeListener('verb:voice:event', listener);
   },
 
   onStateChanged: (cb) => {
@@ -585,6 +721,13 @@ const api: VerbBrowserAPI = {
         | 'intelligence-toggle'
         | 'autopilot-open'
         | 'autopilot-toggle'
+        | 'voice-toggle'
+        | 'voice-push-to-talk'
+        | 'voice-dictation'
+        | 'voice-notes'
+        | 'voice-read-aloud'
+        | 'voice-mute'
+        | 'voice-stop'
     ) => cb(target);
     ipcRenderer.on('verb:ui-focus', listener);
     return () => ipcRenderer.removeListener('verb:ui-focus', listener);

@@ -6,7 +6,7 @@ import { VerbDatabase } from './database.js';
 import { MIGRATIONS, rollbackLastMigration, runMigrations } from './migrations.js';
 
 describe('@verb/database', () => {
-  it('initializes all 19 tables across v1+v2, supports rollback, backup & Phase 2 upgrade', () => {
+  it('initializes all Phase 7 tables across v1-v6, supports rollback, backup & Phase 2 upgrade', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verb-db-test-'));
     const dbPath = path.join(tmpDir, 'verb.sqlite');
     const backupPath = path.join(tmpDir, 'verb-backup.sqlite');
@@ -15,7 +15,7 @@ describe('@verb/database', () => {
       const vdb = new VerbDatabase(dbPath);
       const res = vdb.init();
       expect(res.integrityOk).toBe(true);
-      expect(res.appliedMigrations).toEqual([1, 2, 3, 4, 5]);
+      expect(res.appliedMigrations).toEqual([1, 2, 3, 4, 5, 6]);
 
       const tables = vdb.db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -58,6 +58,12 @@ describe('@verb/database', () => {
         'agent_settings',
         'site_ai_policies',
         'security_audit_events',
+        'voice_settings',
+        'voice_sessions',
+        'voice_transcripts',
+        'voice_notes',
+        'voice_note_tags',
+        'installed_voice_models',
       ]) {
         expect(names).toContain(expected);
       }
@@ -65,9 +71,9 @@ describe('@verb/database', () => {
       vdb.backupTo(backupPath);
       expect(fs.existsSync(backupPath)).toBe(true);
 
-      // Test Phase 6 v5 rollback & re-apply cleanly while preserving v1-v4 tables
-      expect(rollbackLastMigration(vdb.db)).toBe(5);
-      expect(runMigrations(vdb.db)).toEqual([5]);
+      // Test Phase 7 v6 rollback & re-apply cleanly while preserving v1-v5 tables
+      expect(rollbackLastMigration(vdb.db)).toBe(6);
+      expect(runMigrations(vdb.db)).toEqual([6]);
 
       // Simulate upgrading a Phase 2 v1-only database without data loss
       const upgradePath = path.join(tmpDir, 'phase2-upgrade.sqlite');
@@ -83,7 +89,7 @@ describe('@verb/database', () => {
 
       const upgraded = new VerbDatabase(upgradePath);
       const upRes = upgraded.init();
-      expect(upRes.appliedMigrations).toEqual([2, 3, 4, 5]);
+      expect(upRes.appliedMigrations).toEqual([2, 3, 4, 5, 6]);
       expect(upgraded.listBookmarks('prof-p2')).toHaveLength(1);
       expect(upgraded.listAiPerformanceProfiles()).toHaveLength(3);
       expect(upgraded.listConversations('prof-p2')).toEqual([]);
@@ -341,6 +347,131 @@ describe('@verb/database', () => {
     expect(evs[0]!.reason).not.toContain('mysecret');
     expect(evs[0]!.reason).not.toContain('ghp_1234567890abcdef');
     expect(vdb.querySecurityAuditEvents(work.id)).toHaveLength(0);
+
+    vdb.close();
+  });
+
+  it('persists profile-scoped Phase 7 voice settings, sessions, transcripts, notes, tags and models', () => {
+    const vdb = new VerbDatabase(':memory:');
+    vdb.init();
+    const personal = vdb.listProfiles()[0]!;
+    const work = vdb.createProfile({ name: 'Work', color: '#F97316', icon: 'briefcase' });
+
+    const settings = {
+      enabled: true,
+      setupCompleted: true,
+      setupSkipped: false,
+      language: 'auto' as const,
+      recognitionModelId: 'whisper-small-q5_1',
+      synthesisVoice: null,
+      speechRate: 180,
+      outputVolume: 0.9,
+      inputDeviceId: null,
+      outputDeviceId: null,
+      conversationMode: 'turn_based' as const,
+      bargeInEnabled: true,
+      sensitivity: 0.5,
+      partialTranscripts: true,
+      autoSpeakResponses: true,
+      autopilotSpokenUpdates: true,
+      persistTranscripts: true,
+      transcriptRetentionDays: 30,
+      retainNoteAudioDefault: false,
+      saveDictationHistory: false,
+    };
+    expect(vdb.getVoiceSettings(personal.id)).toBeNull();
+    vdb.saveVoiceSettings(personal.id, settings);
+    expect(vdb.getVoiceSettings(personal.id)?.recognitionModelId).toBe('whisper-small-q5_1');
+    expect(vdb.getVoiceSettings(work.id)).toBeNull();
+
+    vdb.createVoiceSession({
+      id: 'sess-1',
+      profileId: personal.id,
+      mode: 'conversation',
+      language: 'auto',
+      state: 'listening',
+      startedAt: 1000,
+      endedAt: null,
+      turnCount: 0,
+      error: null,
+    });
+    vdb.updateVoiceSession('sess-1', personal.id, { state: 'ended', endedAt: 2000, turnCount: 1 });
+    vdb.createVoiceSession({
+      id: 'sess-2',
+      profileId: work.id,
+      mode: 'notes',
+      language: 'en',
+      state: 'ended',
+      startedAt: 3000,
+      endedAt: 4000,
+      turnCount: 0,
+      error: null,
+    });
+    expect(vdb.listVoiceSessions(personal.id).map((s) => s.id)).toEqual(['sess-1']);
+    expect(vdb.listVoiceSessions(work.id).map((s) => s.id)).toEqual(['sess-2']);
+
+    vdb.addVoiceTranscript({
+      id: 'turn-1',
+      sessionId: 'sess-1',
+      profileId: personal.id,
+      role: 'user',
+      text: 'open bookmarks',
+      language: 'en',
+      status: 'final',
+      routeKind: 'browser_command',
+      routeLabel: 'Open bookmarks',
+      latencyMs: 120,
+      createdAt: 1500,
+    });
+    expect(vdb.listVoiceTurns(personal.id, { sessionId: 'sess-1' })).toHaveLength(1);
+    expect(vdb.listVoiceTurns(work.id)).toHaveLength(0);
+    expect(vdb.purgeVoiceHistory(personal.id, { before: 1600, includeSessions: true })).toEqual({
+      transcripts: 1,
+      sessions: 1,
+    });
+
+    vdb.createVoiceNote(
+      {
+        id: 'note-1',
+        profileId: personal.id,
+        title: 'Lecture notes',
+        transcript: 'Photosynthesis converts light energy.',
+        language: 'en',
+        durationMs: 4200,
+        tags: ['Biology', 'lecture'],
+        audioSaved: false,
+        audioAvailable: false,
+        sourceUrl: null,
+        createdAt: 10,
+        updatedAt: 10,
+      },
+      null
+    );
+    const note = vdb.getVoiceNote(personal.id, 'note-1');
+    expect(note?.tags).toEqual(['biology', 'lecture']);
+    expect(vdb.listVoiceNotes(personal.id, { query: 'Photosynthesis' })).toHaveLength(1);
+    expect(vdb.listVoiceNotes(personal.id, { tag: 'biology' })).toHaveLength(1);
+    expect(vdb.listVoiceNotes(personal.id, { tag: 'biology' })).toHaveLength(1);
+    expect(vdb.listVoiceNotes(work.id)).toHaveLength(0);
+    expect(vdb.updateVoiceNote(personal.id, 'note-1', { title: 'Bio', tags: ['science'] })?.title).toBe('Bio');
+    expect(vdb.updateVoiceNote(work.id, 'note-1', { title: 'Hacked' })).toBeNull();
+    expect(vdb.deleteVoiceNote(work.id, 'note-1').deleted).toBe(false);
+    expect(vdb.deleteVoiceNote(personal.id, 'note-1').deleted).toBe(true);
+
+    vdb.upsertInstalledVoiceModel({
+      id: `${personal.id}:whisper-tiny-q5_1`,
+      profileId: personal.id,
+      modelId: 'whisper-tiny-q5_1',
+      filePath: '/tmp/model.bin',
+      sizeBytes: 32152673,
+      sha256: 'abc',
+      installedAt: 1,
+      verifiedAt: 2,
+    });
+    expect(vdb.listInstalledVoiceModels(personal.id)).toHaveLength(1);
+    expect(vdb.listInstalledVoiceModels(work.id)).toHaveLength(0);
+    expect(vdb.deleteInstalledVoiceModel(work.id, 'whisper-tiny-q5_1')).toBe(false);
+    expect(vdb.deleteInstalledVoiceModel(personal.id, 'whisper-tiny-q5_1')).toBe(true);
 
     vdb.close();
   });

@@ -435,6 +435,16 @@ export class AssistantService {
       accumulated: '',
     });
 
+    try {
+      input.onRequestStarted?.({
+        requestId,
+        conversationId: conv.id,
+        messageId: assistantMsg.id,
+      });
+    } catch {
+      // Optional observer hook must never break the assistant request.
+    }
+
     await this.emitSnapshot(profileId, isPrivateWindow);
 
     try {

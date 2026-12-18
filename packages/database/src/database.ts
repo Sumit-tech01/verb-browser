@@ -50,6 +50,13 @@ import {
   type TabGroup,
   type TabSnapshot,
   type ValidatedCitation,
+  type VoiceNoteRecord,
+  type VoiceSessionMode,
+  type VoiceSessionRecord,
+  type VoiceSessionState,
+  type VoiceSettings,
+  type VoiceTurnRecord,
+  type InstalledVoiceModelRecord,
   type WorkspaceRecord,
   type WriteTone,
 } from '@verb/shared-types';
@@ -2670,6 +2677,434 @@ export class VerbDatabase {
         .run(profileId, cutoff).changes
     );
   }
+
+  // --------------------------------------------------------------------------
+  // Phase 7 — Voice settings, sessions, transcripts, notes and models
+  // --------------------------------------------------------------------------
+
+  getVoiceSettings(profileId: string): VoiceSettings | null {
+    const row = this.db
+      .prepare('SELECT settings_json FROM voice_settings WHERE profile_id = ?')
+      .get(profileId) as { settings_json: string } | undefined;
+    if (!row) return null;
+    const parsed = safeParseJson<Partial<VoiceSettings> | null>(row.settings_json, null);
+    return parsed && typeof parsed === 'object' ? (parsed as VoiceSettings) : null;
+  }
+
+  saveVoiceSettings(profileId: string, settings: VoiceSettings): VoiceSettings {
+    const updatedAt = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO voice_settings (profile_id, settings_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(profile_id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at`
+      )
+      .run(profileId, JSON.stringify(settings), updatedAt);
+    return settings;
+  }
+
+  createVoiceSession(record: VoiceSessionRecord): VoiceSessionRecord {
+    this.db
+      .prepare(
+        `INSERT INTO voice_sessions (id, profile_id, mode, language, state, started_at, ended_at, turn_count, error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.id,
+        record.profileId,
+        record.mode,
+        record.language,
+        record.state,
+        record.startedAt,
+        record.endedAt,
+        record.turnCount,
+        record.error
+      );
+    return record;
+  }
+
+  updateVoiceSession(
+    id: string,
+    profileId: string,
+    patch: {
+      state?: VoiceSessionState;
+      endedAt?: number | null;
+      turnCount?: number;
+      error?: string | null;
+    }
+  ): void {
+    const row = this.db
+      .prepare('SELECT * FROM voice_sessions WHERE id = ? AND profile_id = ?')
+      .get(id, profileId) as
+      | {
+          state: VoiceSessionState;
+          ended_at: number | null;
+          turn_count: number;
+          error: string | null;
+        }
+      | undefined;
+    if (!row) return;
+    this.db
+      .prepare(
+        `UPDATE voice_sessions SET state = ?, ended_at = ?, turn_count = ?, error = ?
+         WHERE id = ? AND profile_id = ?`
+      )
+      .run(
+        patch.state ?? row.state,
+        patch.endedAt === undefined ? row.ended_at : patch.endedAt,
+        patch.turnCount ?? row.turn_count,
+        patch.error === undefined ? row.error : patch.error,
+        id,
+        profileId
+      );
+  }
+
+  listVoiceSessions(profileId: string, limit = 30): VoiceSessionRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM voice_sessions WHERE profile_id = ? ORDER BY started_at DESC LIMIT ?`
+      )
+      .all(profileId, Math.max(1, Math.min(200, limit))) as Array<{
+      id: string;
+      profile_id: string;
+      mode: VoiceSessionMode;
+      language: VoiceSessionRecord['language'];
+      state: VoiceSessionState;
+      started_at: number;
+      ended_at: number | null;
+      turn_count: number;
+      error: string | null;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      profileId: r.profile_id,
+      mode: r.mode,
+      language: r.language,
+      state: r.state,
+      startedAt: r.started_at,
+      endedAt: r.ended_at,
+      turnCount: r.turn_count,
+      error: r.error,
+    }));
+  }
+
+  addVoiceTranscript(turn: VoiceTurnRecord): VoiceTurnRecord {
+    this.db
+      .prepare(
+        `INSERT INTO voice_transcripts
+          (id, session_id, profile_id, role, text, language, status, route_kind, route_label, latency_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        turn.id,
+        turn.sessionId,
+        turn.profileId,
+        turn.role,
+        turn.text,
+        turn.language,
+        turn.status,
+        turn.routeKind ?? null,
+        turn.routeLabel ?? null,
+        turn.latencyMs ?? null,
+        turn.createdAt
+      );
+    return turn;
+  }
+
+  listVoiceTurns(profileId: string, opts?: { sessionId?: string; limit?: number }): VoiceTurnRecord[] {
+    const limit = Math.max(1, Math.min(200, opts?.limit ?? 80));
+    const rows = opts?.sessionId
+      ? (this.db
+          .prepare(
+            `SELECT * FROM voice_transcripts WHERE profile_id = ? AND session_id = ? ORDER BY created_at DESC LIMIT ?`
+          )
+          .all(profileId, opts.sessionId, limit) as unknown as Array<VoiceTranscriptRow>)
+      : (this.db
+          .prepare(
+            `SELECT * FROM voice_transcripts WHERE profile_id = ? ORDER BY created_at DESC LIMIT ?`
+          )
+          .all(profileId, limit) as unknown as Array<VoiceTranscriptRow>);
+    return rows.reverse().map((r) => ({
+      id: r.id,
+      sessionId: r.session_id,
+      profileId: r.profile_id,
+      role: r.role as VoiceTurnRecord['role'],
+      text: r.text,
+      language: r.language as VoiceTurnRecord['language'],
+      status: r.status as VoiceTurnRecord['status'],
+      routeKind: (r.route_kind ?? undefined) as VoiceTurnRecord['routeKind'],
+      routeLabel: r.route_label ?? undefined,
+      latencyMs: r.latency_ms ?? undefined,
+      createdAt: r.created_at,
+    }));
+  }
+
+  purgeVoiceHistory(profileId: string, opts?: { before?: number; includeSessions?: boolean }): {
+    transcripts: number;
+    sessions: number;
+  } {
+    const before = opts?.before ?? Date.now() + 1;
+    const transcripts = Number(
+      this.db
+        .prepare('DELETE FROM voice_transcripts WHERE profile_id = ? AND created_at < ?')
+        .run(profileId, before).changes
+    );
+    let sessions = 0;
+    if (opts?.includeSessions) {
+      sessions = Number(
+        this.db
+          .prepare('DELETE FROM voice_sessions WHERE profile_id = ? AND started_at < ?')
+          .run(profileId, before).changes
+      );
+    }
+    return { transcripts, sessions };
+  }
+
+  createVoiceNote(record: VoiceNoteRecord, audioFilePath: string | null): VoiceNoteRecord {
+    this.db
+      .prepare(
+        `INSERT INTO voice_notes
+          (id, profile_id, title, transcript, language, duration_ms, source_url, audio_file_path, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.id,
+        record.profileId,
+        record.title,
+        record.transcript,
+        record.language,
+        record.durationMs,
+        record.sourceUrl,
+        audioFilePath,
+        record.createdAt,
+        record.updatedAt
+      );
+    this.replaceVoiceNoteTags(record.id, record.tags);
+    return record;
+  }
+
+  private replaceVoiceNoteTags(noteId: string, tags: string[]): void {
+    this.db.prepare('DELETE FROM voice_note_tags WHERE note_id = ?').run(noteId);
+    const insert = this.db.prepare('INSERT OR IGNORE INTO voice_note_tags (note_id, tag) VALUES (?, ?)');
+    for (const raw of tags) {
+      const tag = raw.trim().toLowerCase();
+      if (!tag) continue;
+      insert.run(noteId, tag);
+    }
+  }
+
+  private voiceTagsByNote(noteIds: string[]): Map<string, string[]> {
+    const map = new Map<string, string[]>();
+    if (noteIds.length === 0) return map;
+    const placeholders = noteIds.map(() => '?').join(',');
+    const rows = this.db
+      .prepare(
+        `SELECT note_id, tag FROM voice_note_tags WHERE note_id IN (${placeholders}) ORDER BY tag ASC`
+      )
+      .all(...noteIds) as Array<{ note_id: string; tag: string }>;
+    for (const r of rows) {
+      const list = map.get(r.note_id) ?? [];
+      list.push(r.tag);
+      map.set(r.note_id, list);
+    }
+    return map;
+  }
+
+  private mapVoiceNoteRow(
+    row: VoiceNoteRow,
+    tags: string[]
+  ): VoiceNoteRecord & { audioFilePath?: string | null } {
+    return {
+      id: row.id,
+      profileId: row.profile_id,
+      title: row.title,
+      transcript: row.transcript,
+      language: row.language as VoiceNoteRecord['language'],
+      durationMs: row.duration_ms,
+      tags,
+      audioSaved: Boolean(row.audio_file_path),
+      audioAvailable: Boolean(row.audio_file_path && fs.existsSync(row.audio_file_path)),
+      sourceUrl: row.source_url,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  listVoiceNotes(
+    profileId: string,
+    opts?: { query?: string; tag?: string; limit?: number }
+  ): VoiceNoteRecord[] {
+    const limit = Math.max(1, Math.min(200, opts?.limit ?? 100));
+    const clauses = ['n.profile_id = ?'];
+    const params: Array<string | number> = [profileId];
+    if (opts?.query && opts.query.trim()) {
+      const q = `%${opts.query.trim()}%`;
+      clauses.push('(n.title LIKE ? OR n.transcript LIKE ?)');
+      params.push(q, q);
+    }
+    if (opts?.tag && opts.tag.trim()) {
+      clauses.push(
+        'EXISTS (SELECT 1 FROM voice_note_tags t WHERE t.note_id = n.id AND t.tag = ?)'
+      );
+      params.push(opts.tag.trim().toLowerCase());
+    }
+    params.push(limit);
+    const rows = this.db
+      .prepare(
+        `SELECT n.* FROM voice_notes n WHERE ${clauses.join(' AND ')} ORDER BY n.updated_at DESC LIMIT ?`
+      )
+      .all(...params) as unknown as VoiceNoteRow[];
+    const tags = this.voiceTagsByNote(rows.map((r) => r.id));
+    return rows.map((r) => this.mapVoiceNoteRow(r, tags.get(r.id) ?? []));
+  }
+
+  getVoiceNote(profileId: string, noteId: string): VoiceNoteRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM voice_notes WHERE id = ? AND profile_id = ?')
+      .get(noteId, profileId) as VoiceNoteRow | undefined;
+    if (!row) return null;
+    return this.mapVoiceNoteRow(row, this.voiceTagsByNote([noteId]).get(noteId) ?? []);
+  }
+
+  getVoiceNoteAudioPath(profileId: string, noteId: string): string | null {
+    const row = this.db
+      .prepare('SELECT audio_file_path FROM voice_notes WHERE id = ? AND profile_id = ?')
+      .get(noteId, profileId) as { audio_file_path: string | null } | undefined;
+    return row?.audio_file_path ?? null;
+  }
+
+  updateVoiceNote(
+    profileId: string,
+    noteId: string,
+    patch: { title?: string; transcript?: string; tags?: string[] }
+  ): VoiceNoteRecord | null {
+    const existing = this.db
+      .prepare('SELECT * FROM voice_notes WHERE id = ? AND profile_id = ?')
+      .get(noteId, profileId) as VoiceNoteRow | undefined;
+    if (!existing) return null;
+    this.db
+      .prepare(
+        `UPDATE voice_notes SET title = ?, transcript = ?, updated_at = ? WHERE id = ? AND profile_id = ?`
+      )
+      .run(
+        patch.title ?? existing.title,
+        patch.transcript ?? existing.transcript,
+        Date.now(),
+        noteId,
+        profileId
+      );
+    if (patch.tags) this.replaceVoiceNoteTags(noteId, patch.tags);
+    return this.getVoiceNote(profileId, noteId);
+  }
+
+  setVoiceNoteAudioPath(profileId: string, noteId: string, filePath: string | null): void {
+    this.db
+      .prepare(
+        'UPDATE voice_notes SET audio_file_path = ?, updated_at = ? WHERE id = ? AND profile_id = ?'
+      )
+      .run(filePath, Date.now(), noteId, profileId);
+  }
+
+  deleteVoiceNote(profileId: string, noteId: string): { deleted: boolean; audioFilePath: string | null } {
+    const row = this.db
+      .prepare('SELECT audio_file_path FROM voice_notes WHERE id = ? AND profile_id = ?')
+      .get(noteId, profileId) as { audio_file_path: string | null } | undefined;
+    if (!row) return { deleted: false, audioFilePath: null };
+    this.db.prepare('DELETE FROM voice_notes WHERE id = ? AND profile_id = ?').run(noteId, profileId);
+    return { deleted: true, audioFilePath: row.audio_file_path };
+  }
+
+  deleteAllVoiceNotes(profileId: string): string[] {
+    const rows = this.db
+      .prepare('SELECT audio_file_path FROM voice_notes WHERE profile_id = ? AND audio_file_path IS NOT NULL')
+      .all(profileId) as Array<{ audio_file_path: string }>;
+    this.db.prepare('DELETE FROM voice_notes WHERE profile_id = ?').run(profileId);
+    return rows.map((r) => r.audio_file_path);
+  }
+
+  upsertInstalledVoiceModel(record: InstalledVoiceModelRecord): InstalledVoiceModelRecord {
+    this.db
+      .prepare(
+        `INSERT INTO installed_voice_models
+          (profile_id, model_id, file_path, size_bytes, sha256, installed_at, verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(profile_id, model_id) DO UPDATE SET
+           file_path = excluded.file_path,
+           size_bytes = excluded.size_bytes,
+           sha256 = excluded.sha256,
+           verified_at = excluded.verified_at`
+      )
+      .run(
+        record.profileId,
+        record.modelId,
+        record.filePath,
+        record.sizeBytes,
+        record.sha256,
+        record.installedAt,
+        record.verifiedAt
+      );
+    return record;
+  }
+
+  listInstalledVoiceModels(profileId: string): InstalledVoiceModelRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM installed_voice_models WHERE profile_id = ? ORDER BY installed_at DESC'
+      )
+      .all(profileId) as Array<{
+      profile_id: string;
+      model_id: string;
+      file_path: string;
+      size_bytes: number;
+      sha256: string;
+      installed_at: number;
+      verified_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: `${r.profile_id}:${r.model_id}`,
+      profileId: r.profile_id,
+      modelId: r.model_id,
+      filePath: r.file_path,
+      sizeBytes: r.size_bytes,
+      sha256: r.sha256,
+      installedAt: r.installed_at,
+      verifiedAt: r.verified_at,
+    }));
+  }
+
+  deleteInstalledVoiceModel(profileId: string, modelId: string): boolean {
+    const res = this.db
+      .prepare('DELETE FROM installed_voice_models WHERE profile_id = ? AND model_id = ?')
+      .run(profileId, modelId);
+    return Number(res.changes) > 0;
+  }
+}
+
+interface VoiceTranscriptRow {
+  id: string;
+  session_id: string;
+  profile_id: string;
+  role: string;
+  text: string;
+  language: string;
+  status: string;
+  route_kind: string | null;
+  route_label: string | null;
+  latency_ms: number | null;
+  created_at: number;
+}
+
+interface VoiceNoteRow {
+  id: string;
+  profile_id: string;
+  title: string;
+  transcript: string;
+  language: string;
+  duration_ms: number;
+  source_url: string | null;
+  audio_file_path: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 function safeParseJson<T>(raw: string, fallback: T): T {

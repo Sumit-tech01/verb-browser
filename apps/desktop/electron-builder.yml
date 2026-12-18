@@ -18,6 +18,8 @@ npmRebuild: false
 mac:
   category: public.app-category.productivity
   identity: null
+  extendInfo:
+    NSMicrophoneUsageDescription: Verb uses the microphone only when you explicitly start a local voice session. Voice audio is processed on-device and is not recorded in the background.
   target:
     - target: dmg
       arch:

@@ -5,6 +5,8 @@ import type {
   AssistantSnapshot,
   BrowserWindowState,
   VerbPulseSnapshot,
+  VoiceEvent,
+  VoiceSnapshot,
 } from '@verb/shared-types';
 
 interface BrowserUiStore {
@@ -19,6 +21,12 @@ interface BrowserUiStore {
   commandPaletteOpen: boolean;
   activePanel: ActivePanelId;
   intentFeedback: { kind: string; message: string } | null;
+  voiceSnapshot: VoiceSnapshot | null;
+  voiceLevel: number;
+  voicePlaying: boolean;
+  voiceError: string | null;
+  voiceAutopilotStatus: string | null;
+  voiceAudioFallback: string | null;
   setBrowserState: (state: BrowserWindowState) => void;
   setPulseSnapshot: (snap: VerbPulseSnapshot) => void;
   setAssistantSnapshot: (snap: AssistantSnapshot) => void;
@@ -32,6 +40,11 @@ interface BrowserUiStore {
   setCommandPaletteOpen: (open: boolean) => void;
   setActivePanel: (panel: ActivePanelId) => void;
   setIntentFeedback: (fb: { kind: string; message: string } | null) => void;
+  setVoiceSnapshot: (snap: VoiceSnapshot) => void;
+  applyVoiceEvent: (event: VoiceEvent) => void;
+  setVoicePlaying: (playing: boolean) => void;
+  setVoiceAudioFallback: (reason: string | null) => void;
+  setVoiceError: (message: string | null) => void;
 }
 
 export const useBrowserStore = create<BrowserUiStore>((set) => ({
@@ -46,6 +59,12 @@ export const useBrowserStore = create<BrowserUiStore>((set) => ({
   commandPaletteOpen: false,
   activePanel: null,
   intentFeedback: null,
+  voiceSnapshot: null,
+  voiceLevel: 0,
+  voicePlaying: false,
+  voiceError: null,
+  voiceAutopilotStatus: null,
+  voiceAudioFallback: null,
   setBrowserState: (browserState) => set({ browserState }),
   setPulseSnapshot: (pulseSnapshot) => set({ pulseSnapshot }),
   setAssistantSnapshot: (assistantSnapshot) =>
@@ -86,4 +105,74 @@ export const useBrowserStore = create<BrowserUiStore>((set) => ({
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setActivePanel: (activePanel) => set({ activePanel }),
   setIntentFeedback: (intentFeedback) => set({ intentFeedback }),
+  setVoiceSnapshot: (voiceSnapshot) =>
+    set({
+      voiceSnapshot,
+      voiceError: voiceSnapshot.error,
+    }),
+  applyVoiceEvent: (event) =>
+    set((prev) => {
+      const current = prev.voiceSnapshot;
+      if (event.type === 'snapshot') {
+        return { voiceSnapshot: event.snapshot, voiceError: event.snapshot.error };
+      }
+      if (event.type === 'level') {
+        return { voiceLevel: event.rms };
+      }
+      if (event.type === 'speech-stop') {
+        return { voicePlaying: false, voiceLevel: 0 };
+      }
+      if (event.type === 'speech-chunk') {
+        return {
+          voicePlaying: Boolean(event.audioBase64 && !event.isLast),
+          voiceAudioFallback: event.textOnlyFallbackReason ?? prev.voiceAudioFallback,
+        };
+      }
+      if (event.type === 'autopilot-status') {
+        return { voiceAutopilotStatus: event.text };
+      }
+      if (event.type === 'error') {
+        return {
+          voiceError: event.message,
+          voiceSnapshot: current ? { ...current, error: event.message } : current,
+        };
+      }
+      if (!current) return {};
+      if (event.type === 'state') {
+        return {
+          voiceSnapshot: {
+            ...current,
+            sessionId: event.sessionId,
+            mode: event.mode,
+            state: event.state,
+            isListening: event.state === 'listening',
+            isSpeaking: event.state === 'speaking',
+            error: event.error ?? current.error,
+          },
+          voiceLevel: event.state === 'ended' || event.state === 'idle' ? 0 : prev.voiceLevel,
+        };
+      }
+      if (event.type === 'transcript') {
+        return {
+          voiceSnapshot: {
+            ...current,
+            partialTranscript: event.isFinal ? '' : event.text,
+            finalTranscript: event.isFinal ? event.text : current.finalTranscript,
+          },
+        };
+      }
+      if (event.type === 'assistant-text') {
+        return {
+          voiceSnapshot: {
+            ...current,
+            lastAssistantText: event.text,
+            activeRouteKind: event.routeKind ?? current.activeRouteKind,
+          },
+        };
+      }
+      return {};
+    }),
+  setVoicePlaying: (voicePlaying) => set({ voicePlaying }),
+  setVoiceAudioFallback: (voiceAudioFallback) => set({ voiceAudioFallback }),
+  setVoiceError: (voiceError) => set({ voiceError }),
 }));

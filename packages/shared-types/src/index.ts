@@ -244,7 +244,8 @@ export type ActivePanelId =
   | 'privacy'
   | 'guard'
   | 'pulse'
-  | 'settings';
+  | 'settings'
+  | 'voice';
 
 export interface BrowserWindowState {
   windowId: number;
@@ -1766,3 +1767,486 @@ export const GuardVerifyManifestSchema = z.object({
   expectedPlatform: z.enum(['darwin-x64', 'darwin-arm64', 'win32-x64', 'linux-x64']).default('darwin-x64'),
   actualArtifactSha256: z.string().max(64).optional(),
 });
+
+// ============================================================================
+// Phase 7 — Local Conversational Voice, Dictation, Voice Notes & Read Aloud
+// ============================================================================
+
+export type VoiceLanguage = 'auto' | 'en' | 'hi' | 'mr';
+export type VoiceResolvedLanguage = 'en' | 'hi' | 'mr';
+
+export type VoiceSessionMode =
+  | 'conversation'
+  | 'push_to_talk'
+  | 'dictation'
+  | 'notes'
+  | 'read_aloud';
+
+export type VoiceSessionState =
+  | 'idle'
+  | 'initializing'
+  | 'requesting_permission'
+  | 'connecting_engine'
+  | 'listening'
+  | 'detecting_speech'
+  | 'transcribing'
+  | 'processing'
+  | 'waiting_response'
+  | 'speaking'
+  | 'interrupted'
+  | 'paused'
+  | 'muted'
+  | 'error'
+  | 'ending'
+  | 'ended';
+
+export type VoiceConversationMode = 'turn_based' | 'full_duplex_experimental';
+
+export interface VoiceSettings {
+  enabled: boolean;
+  setupCompleted: boolean;
+  setupSkipped: boolean;
+  language: VoiceLanguage;
+  recognitionModelId: string;
+  synthesisVoice: string | null;
+  speechRate: number;
+  outputVolume: number;
+  inputDeviceId: string | null;
+  outputDeviceId: string | null;
+  conversationMode: VoiceConversationMode;
+  bargeInEnabled: boolean;
+  sensitivity: number;
+  partialTranscripts: boolean;
+  autoSpeakResponses: boolean;
+  autopilotSpokenUpdates: boolean;
+  persistTranscripts: boolean;
+  transcriptRetentionDays: number;
+  retainNoteAudioDefault: boolean;
+  saveDictationHistory: boolean;
+}
+
+export interface VoiceModelManifestEntry {
+  id: string;
+  name: string;
+  fileName: string;
+  url: string;
+  sizeBytes: number;
+  sha256: string;
+  languages: VoiceResolvedLanguage[];
+  description: string;
+  license: 'MIT';
+  licenseUrl: string;
+  runtime: 'whisper.cpp';
+  quantization: string;
+  recommendedRamMb: number;
+  speedClass: 'fastest' | 'balanced' | 'highest_local_accuracy';
+  qualityClass: 'basic' | 'good' | 'best_local';
+  sourceAttribution: string;
+}
+
+export interface InstalledVoiceModelRecord {
+  id: string;
+  profileId: string;
+  modelId: string;
+  filePath: string;
+  sizeBytes: number;
+  sha256: string;
+  installedAt: number;
+  verifiedAt: number;
+}
+
+export interface VoiceModelDownloadState {
+  modelId: string;
+  status:
+    | 'idle'
+    | 'queued'
+    | 'downloading'
+    | 'verifying'
+    | 'installed'
+    | 'cancelling'
+    | 'cancelled'
+    | 'error';
+  bytesDownloaded: number;
+  totalBytes: number;
+  speedBps: number;
+  etaSeconds: number | null;
+  error: string | null;
+  updatedAt: number;
+}
+
+export interface VoiceLanguageSupport {
+  language: VoiceResolvedLanguage;
+  label: string;
+  recognitionSupported: boolean;
+  recognitionVerifiedOnHost: boolean;
+  synthesisSupported: boolean;
+  synthesisVerifiedOnHost: boolean;
+  synthesisVoice: string | null;
+  note: string;
+}
+
+export interface VoiceDiagnostics {
+  platform: string;
+  architecture: string;
+  sttProvider: 'whisper.cpp';
+  sttBinaryAvailable: boolean;
+  sttBinaryDetail: string;
+  ttsProvider: 'macos_say' | 'unsupported';
+  ttsAvailable: boolean;
+  ttsDetail: string;
+  selectedModelId: string;
+  selectedModelInstalled: boolean;
+  selectedModelVerified: boolean;
+  cpuOnlyForced: boolean;
+  languages: VoiceLanguageSupport[];
+  privacyNote: string;
+  limitations: string[];
+}
+
+export interface VoiceTurnRecord {
+  id: string;
+  sessionId: string;
+  profileId: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  language: VoiceResolvedLanguage;
+  status: 'partial' | 'final' | 'interrupted' | 'error';
+  routeKind?: VoiceRouteKind;
+  routeLabel?: string;
+  latencyMs?: number;
+  createdAt: number;
+}
+
+export interface VoiceSessionRecord {
+  id: string;
+  profileId: string;
+  mode: VoiceSessionMode;
+  language: VoiceLanguage;
+  state: VoiceSessionState;
+  startedAt: number;
+  endedAt: number | null;
+  turnCount: number;
+  error: string | null;
+}
+
+export interface VoiceNoteRecord {
+  id: string;
+  profileId: string;
+  title: string;
+  transcript: string;
+  language: VoiceResolvedLanguage;
+  durationMs: number;
+  tags: string[];
+  audioSaved: boolean;
+  audioAvailable: boolean;
+  sourceUrl: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type VoiceRouteKind =
+  | 'browser_command'
+  | 'navigate'
+  | 'search'
+  | 'assistant_qa'
+  | 'autopilot_start'
+  | 'autopilot_pause'
+  | 'autopilot_resume'
+  | 'autopilot_cancel'
+  | 'autopilot_progress'
+  | 'autopilot_revise'
+  | 'read_aloud'
+  | 'notes_start'
+  | 'session_stop'
+  | 'session_mute'
+  | 'session_pause'
+  | 'session_resume'
+  | 'dictation'
+  | 'clarify'
+  | 'blocked_consequential'
+  | 'unsupported';
+
+export type VoiceEvent =
+  | { type: 'snapshot'; snapshot: VoiceSnapshot }
+  | {
+      type: 'state';
+      sessionId: string | null;
+      state: VoiceSessionState;
+      mode: VoiceSessionMode | null;
+      error?: string;
+    }
+  | {
+      type: 'transcript';
+      sessionId: string;
+      turnId: string;
+      role: 'user';
+      text: string;
+      isFinal: boolean;
+      language: VoiceResolvedLanguage;
+    }
+  | {
+      type: 'assistant-text';
+      sessionId: string;
+      turnId: string;
+      conversationId?: string;
+      messageId?: string;
+      text: string;
+      delta?: string;
+      isFinal: boolean;
+      routeKind?: VoiceRouteKind;
+    }
+  | {
+      type: 'speech-chunk';
+      sessionId: string;
+      requestId: string;
+      segmentId: string;
+      sequence: number;
+      isLast: boolean;
+      text: string;
+      language: VoiceResolvedLanguage;
+      audioBase64: string | null;
+      mimeType: 'audio/wav' | null;
+      sampleRate: number;
+      textOnlyFallbackReason: string | null;
+    }
+  | {
+      type: 'speech-stop';
+      reason: 'interrupted' | 'guard' | 'ended' | 'muted' | 'paused';
+      sessionId: string | null;
+    }
+  | {
+      type: 'level';
+      sessionId: string;
+      rms: number;
+      peak: number;
+    }
+  | {
+      type: 'autopilot-status';
+      text: string;
+      taskId: string | null;
+      state: string | null;
+    }
+  | {
+      type: 'error';
+      sessionId: string | null;
+      code: string;
+      message: string;
+      recoverable: boolean;
+    };
+
+export interface VoiceSnapshot {
+  profileId: string;
+  isPrivateWindow: boolean;
+  voiceAllowedInWindow: boolean;
+  safeMode: boolean;
+  lockdownActive: boolean;
+  session: VoiceSessionRecord | null;
+  sessionId: string | null;
+  mode: VoiceSessionMode | null;
+  state: VoiceSessionState;
+  isMuted: boolean;
+  isListening: boolean;
+  isSpeaking: boolean;
+  pushToTalkHeld: boolean;
+  partialTranscript: string;
+  finalTranscript: string;
+  lastAssistantText: string;
+  activeRouteKind: VoiceRouteKind | null;
+  turns: VoiceTurnRecord[];
+  notes: VoiceNoteRecord[];
+  settings: VoiceSettings;
+  installedModels: InstalledVoiceModelRecord[];
+  modelCatalog: VoiceModelManifestEntry[];
+  downloads: VoiceModelDownloadState[];
+  diagnostics: VoiceDiagnostics;
+  error: string | null;
+  activeAutopilotTaskId: string | null;
+}
+
+export interface VoiceAudioChunkPayload {
+  sessionId: string;
+  sequence: number;
+  sampleRate: 16000;
+  pcmBase64: string;
+}
+
+export const VoiceLanguageSchema = z.enum(['auto', 'en', 'hi', 'mr']);
+export const VoiceResolvedLanguageSchema = z.enum(['en', 'hi', 'mr']);
+export const VoiceSessionModeSchema = z.enum([
+  'conversation',
+  'push_to_talk',
+  'dictation',
+  'notes',
+  'read_aloud',
+]);
+
+export const VoiceStartSessionSchema = z.object({
+  mode: VoiceSessionModeSchema,
+  language: VoiceLanguageSchema.optional(),
+  trigger: z.enum(['ui', 'shortcut', 'push_to_talk']).default('ui'),
+});
+
+export const VoiceSessionIdSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+});
+
+export const VoiceReportPermissionSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+  granted: z.boolean(),
+  error: z.string().max(500).optional(),
+});
+
+export const VoiceAudioChunkSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+  sequence: z.number().int().min(0).max(1_000_000_000),
+  sampleRate: z.literal(16000),
+  pcmBase64: z.string().min(1).max(500_000),
+});
+
+export const VoiceTextInputSchema = z.object({
+  sessionId: z.string().min(1).max(64).optional(),
+  text: z.string().trim().min(1).max(4000),
+  language: VoiceLanguageSchema.optional(),
+  submit: z.boolean().default(true),
+});
+
+export const VoiceReadAloudSchema = z.object({
+  text: z.string().trim().min(1).max(30000).optional(),
+  source: z.enum(['selection', 'article', 'text']).default('text'),
+  language: VoiceLanguageSchema.optional(),
+  voice: z.string().trim().min(1).max(80).optional(),
+  rate: z.number().int().min(100).max(320).optional(),
+});
+
+export const VoiceInterruptSchema = z.object({
+  sessionId: z.string().min(1).max(64).nullable().optional(),
+  reason: z.enum(['user_interrupt', 'stop_command', 'ui']).default('user_interrupt'),
+});
+
+export const VoiceMuteSchema = z.object({
+  muted: z.boolean(),
+});
+
+export const VoicePushToTalkSchema = z.object({
+  held: z.boolean(),
+});
+
+export const VoiceSettingsPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    setupCompleted: z.boolean().optional(),
+    setupSkipped: z.boolean().optional(),
+    language: VoiceLanguageSchema.optional(),
+    recognitionModelId: z.string().min(1).max(80).optional(),
+    synthesisVoice: z.string().trim().min(1).max(80).nullable().optional(),
+    speechRate: z.number().int().min(100).max(320).optional(),
+    outputVolume: z.number().min(0).max(1).optional(),
+    inputDeviceId: z.string().max(200).nullable().optional(),
+    outputDeviceId: z.string().max(200).nullable().optional(),
+    conversationMode: z.enum(['turn_based', 'full_duplex_experimental']).optional(),
+    bargeInEnabled: z.boolean().optional(),
+    sensitivity: z.number().min(0).max(1).optional(),
+    partialTranscripts: z.boolean().optional(),
+    autoSpeakResponses: z.boolean().optional(),
+    autopilotSpokenUpdates: z.boolean().optional(),
+    persistTranscripts: z.boolean().optional(),
+    transcriptRetentionDays: z.number().int().min(0).max(3650).optional(),
+    retainNoteAudioDefault: z.boolean().optional(),
+    saveDictationHistory: z.boolean().optional(),
+  })
+  .strict();
+
+export const VoiceNoteCreateSchema = z.object({
+  title: z.string().trim().max(160).optional(),
+  transcript: z.string().trim().min(1).max(100000),
+  language: VoiceResolvedLanguageSchema.default('en'),
+  durationMs: z.number().int().min(0).max(3_600_000).default(0),
+  tags: z.array(z.string().trim().min(1).max(32)).max(20).optional(),
+  sourceUrl: z.string().max(2048).nullable().optional(),
+});
+
+export const VoiceNotePatchSchema = z
+  .object({
+    noteId: z.string().min(1).max(64),
+    title: z.string().trim().min(1).max(160).optional(),
+    transcript: z.string().trim().min(1).max(100000).optional(),
+    tags: z.array(z.string().trim().min(1).max(32)).max(20).optional(),
+  })
+  .strict();
+
+export const VoiceNoteIdSchema = z.object({
+  noteId: z.string().min(1).max(64),
+});
+
+export const VoiceNoteListSchema = z.object({
+  query: z.string().trim().max(200).optional(),
+  tag: z.string().trim().max(32).optional(),
+  limit: z.number().int().min(1).max(200).default(100),
+});
+
+export const VoiceNoteExportSchema = z.object({
+  noteId: z.string().min(1).max(64),
+  format: z.enum(['markdown', 'text']).default('markdown'),
+});
+
+export const VoiceNotesStopRecordingSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+  title: z.string().trim().max(160).optional(),
+  saveAudio: z.boolean().default(false),
+  tags: z.array(z.string().trim().min(1).max(32)).max(20).optional(),
+});
+
+export const VoiceDictationStopSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+  save: z.boolean().default(false),
+});
+
+export const VoiceModelIdSchema = z.object({
+  modelId: z.string().min(1).max(80),
+});
+
+export const VoiceDownloadModelSchema = z.object({
+  modelId: z.string().min(1).max(80),
+});
+
+export const VoiceDeleteModelSchema = z.object({
+  modelId: z.string().min(1).max(80),
+});
+
+export const VoiceClearHistorySchema = z.object({
+  includeNotes: z.boolean().default(false),
+});
+
+export const VoiceNoteTagsSchema = z.object({
+  noteId: z.string().min(1).max(64),
+  tags: z.array(z.string().trim().min(1).max(32)).max(20),
+});
+
+export const VoicePlaybackDoneSchema = z
+  .object({
+    sessionId: z.string().min(1).max(64).optional(),
+    requestId: z.string().min(1).max(80).optional(),
+  })
+  .strict();
+
+// Voice engine route result (shared for tests and preload diagnostics).
+export interface VoiceRouteDecision {
+  kind: VoiceRouteKind;
+  confidence: number;
+  label: string;
+  spokenReply: string;
+  payload: {
+    commandText?: string;
+    query?: string;
+    objective?: string;
+    workflowKind?: AutopilotWorkflowKind;
+    assistantTaskMode?: IntelligenceTaskMode;
+    attachCurrentPage?: boolean;
+    clarification?: string;
+    reason?: string;
+    consequentialCategory?: string;
+    normalizedUrl?: string;
+  };
+}
+
+export const VoiceNoteTagsSchemaAlias = VoiceNoteTagsSchema;

@@ -62,6 +62,8 @@ interface ActiveRunRuntime {
   workspaceId: string;
   envelope: AgentAuthorizationEnvelope;
   plan: AgentPlan;
+  /** True only after the user visually approves a plan that requires review. */
+  planApproved: boolean;
   predicates: AgentVerificationPredicate[];
   executor: BoundedToolExecutor;
   ledger: SingleUseApprovalLedger;
@@ -611,6 +613,7 @@ export class AutopilotService {
       workspaceId,
       envelope,
       plan: draftPlan,
+      planApproved: false,
       predicates: initialPredicates,
       executor,
       ledger,
@@ -665,6 +668,7 @@ export class AutopilotService {
       return this.emit(profileId, workspaceId);
     }
 
+    run.planApproved = true;
     task = this.updateTaskState(task, 'running', {
       currentActionLabel: 'Starting autonomous loop',
       statusMessage: 'Running bounded execution loop',
@@ -701,6 +705,7 @@ export class AutopilotService {
       return await this.finalizeTask(run, task, 'cancelled', 'Plan rejected by user');
     }
 
+    run.planApproved = true;
     if (decision.revisedObjective) {
       run.envelope = { ...run.envelope, objective: decision.revisedObjective };
       run.plan = { ...run.plan, objective: decision.revisedObjective, revision: run.plan.revision + 1 };
@@ -846,6 +851,20 @@ export class AutopilotService {
     if (task.state !== 'paused') {
       throw new Error(`Cannot resume task from "${task.state}" state.`);
     }
+    if (run.plan.requiresUserReview && !run.planApproved) {
+      // Resuming must never act as visual plan approval. Return to the review gate.
+      run.abortController = new AbortController();
+      task = this.updateTaskState(task, 'planning', {
+        currentActionLabel: 'Awaiting user plan confirmation',
+        statusMessage: 'Review the proposed plan visually before execution.',
+      });
+      task = this.updateTaskState(task, 'awaiting_plan_review', {
+        currentActionLabel: 'Awaiting user plan confirmation',
+        statusMessage: 'Review proposed steps & permitted origins before starting.',
+      });
+      this.recordEvent(run, 'awaiting_plan_review', 'Resume returned to plan review; no execution occurred');
+      return this.emit(profileId, workspaceId);
+    }
 
     run.abortController = new AbortController();
     run.executor.invalidateObservations();
@@ -947,16 +966,29 @@ export class AutopilotService {
     });
     this.recordEvent(run, 'planning', `Objective updated by user: "${input.objective.slice(0, 80)}"`);
 
+    const needsPlanReview = run.plan.requiresUserReview && !run.planApproved;
     const tabs = this.opts.driver.listTabs(profileId).filter((t) => !t.isPrivate);
     const plan = await generateStructuredAgentPlan({
       envelope: run.envelope,
       workflowKind: task.workflowKind,
       tabs,
       explicitPredicates: run.predicates,
-      requireUserReview: false,
+      requireUserReview: needsPlanReview,
     });
-    run.plan = { ...plan, revision: run.plan.revision + 1 };
+    run.plan = {
+      ...plan,
+      revision: run.plan.revision + 1,
+      ...(needsPlanReview ? { requiresUserReview: true } : {}),
+    };
     this.opts.database.saveAgentPlan(profileId, task.taskId, run.plan);
+    if (needsPlanReview) {
+      task = this.updateTaskState(task, 'awaiting_plan_review', {
+        currentActionLabel: 'Awaiting user plan confirmation',
+        statusMessage: 'Review the revised plan & permitted origins before starting.',
+      });
+      this.recordEvent(run, 'awaiting_plan_review', 'Revised plan awaits user review; no execution occurred');
+      return this.emit(profileId, workspaceId);
+    }
 
     task = this.updateTaskState(task, 'running', {
       statusMessage: 'Running revised objective',

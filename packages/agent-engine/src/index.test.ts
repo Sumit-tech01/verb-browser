@@ -205,6 +205,46 @@ describe('@verb/agent-engine (Autopilot State Machine & Loop)', () => {
     expect(exportedMd.content).toContain('Sumit Jagtap'.length > 0 ? 'Human Approval Records' : '');
   });
 
+  it('never bypasses visual plan review through pause/resume or objective revision', async () => {
+    const { driver } = makeTestDriver();
+    const svc = new AutopilotService({ database: db, driver });
+
+    const created = await svc.startTask('prof-personal', 'ws-personal', false, {
+      objective: 'Inspect the fixture page',
+      permittedOrigins: ['http://127.0.0.1:4100'],
+      requirePlanReview: true,
+    });
+    const taskId = created.activeTask!.taskId;
+    expect(created.activeTask?.state).toBe('awaiting_plan_review');
+
+    const paused = await svc.pauseTask('prof-personal', 'ws-personal', taskId);
+    expect(paused.activeTask?.state).toBe('paused');
+    const resumed = await svc.resumeTask('prof-personal', 'ws-personal', taskId);
+    expect(resumed.activeTask?.state).toBe('awaiting_plan_review');
+    expect(resumed.actions).toHaveLength(0);
+    expect(resumed.events.some((e) => /Resume returned to plan review/.test(e.message))).toBe(true);
+
+    const revised = await svc.updateObjective('prof-personal', 'ws-personal', {
+      taskId,
+      objective: 'Inspect the fixture page and list headings',
+    });
+    expect(revised.activeTask?.state).toBe('awaiting_plan_review');
+    expect(revised.activeTask?.objective).toContain('list headings');
+    expect(revised.actions).toHaveLength(0);
+    expect(
+      revised.events.some((e) => /Revised plan awaits user review; no execution occurred/.test(e.message))
+    ).toBe(true);
+
+    // Only the explicit user review approval starts execution.
+    const approved = await svc.reviewPlan('prof-personal', 'ws-personal', {
+      taskId,
+      approve: true,
+    });
+    expect(approved.activeTask?.state).not.toBe('awaiting_plan_review');
+    expect(approved.activeTask?.state).not.toBe('paused');
+    expect(approved.events.some((e) => /Plan approved by user/.test(e.message))).toBe(true);
+  });
+
   it('prevents cross-profile access and marks interrupted tasks honestly on startup recovery', async () => {
     const { driver } = makeTestDriver();
     const svc = new AutopilotService({ database: db, driver });

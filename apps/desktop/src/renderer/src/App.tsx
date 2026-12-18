@@ -13,6 +13,15 @@ import { ReaderView } from './components/ReaderView.js';
 import { ManagementModal } from './components/ManagementModal.js';
 import { IntelligenceSidebar } from './components/IntelligenceSidebar.js';
 import { AutopilotSidebar } from './components/AutopilotSidebar.js';
+import { useVoiceBridge } from './voice/useVoiceBridge.js';
+import {
+  interruptVoiceAction,
+  readAloudAction,
+  startVoiceMode,
+  stopVoiceSessionById,
+  toggleVoiceConversation,
+  toggleVoiceMute,
+} from './voice/voice-actions.js';
 
 const IS_MAC = navigator.userAgent.includes('Macintosh');
 const AGENT_TERMINAL_STATES = new Set([
@@ -24,6 +33,7 @@ const AGENT_TERMINAL_STATES = new Set([
 ]);
 
 export function App() {
+  useVoiceBridge();
   const {
     browserState,
     pulseSnapshot,
@@ -73,6 +83,34 @@ export function App() {
       if (target === 'intelligence-toggle') toggleSidebar('intelligence');
       if (target === 'autopilot-open') setSidebarOpen(true, 'autopilot');
       if (target === 'autopilot-toggle') toggleSidebar('autopilot');
+      if (target === 'voice-toggle') {
+        setActivePanel('voice');
+        void toggleVoiceConversation('shortcut');
+      }
+      if (target === 'voice-push-to-talk') {
+        setActivePanel('voice');
+        void startVoiceMode('push_to_talk', { trigger: 'push_to_talk' });
+      }
+      if (target === 'voice-dictation') {
+        setActivePanel('voice');
+        void startVoiceMode('dictation', { trigger: 'shortcut' });
+      }
+      if (target === 'voice-notes') {
+        setActivePanel('voice');
+        void startVoiceMode('notes', { trigger: 'shortcut' });
+      }
+      if (target === 'voice-read-aloud') {
+        setActivePanel('voice');
+        void readAloudAction('selection');
+      }
+      if (target === 'voice-mute') {
+        void toggleVoiceMute();
+      }
+      if (target === 'voice-stop') {
+        const snap = useBrowserStore.getState().voiceSnapshot;
+        if (snap?.sessionId) void stopVoiceSessionById(snap.sessionId);
+        else void interruptVoiceAction();
+      }
     });
     const unsubPanel = window.verbBrowser.onOpenPanel((panel) => {
       setActivePanel(panel);

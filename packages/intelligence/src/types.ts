@@ -43,6 +43,12 @@ export interface AssistantSendOptions {
   writeKind?: 'email' | 'message' | 'note' | 'cover_letter' | 'summary' | 'report' | 'rewrite';
   compareCriteria?: string;
   editMessageId?: string;
+  /** Optional local hook used by Verb Voice to bind streamed deltas to its active turn. */
+  onRequestStarted?: (info: {
+    requestId: string;
+    conversationId: string;
+    messageId: string;
+  }) => void;
 }
 
 export interface AssistantServiceOptions {

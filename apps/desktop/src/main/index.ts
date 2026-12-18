@@ -6,6 +6,7 @@ import { AutopilotService } from '@verb/agent-engine';
 import { VerbDatabase } from '@verb/database';
 import { AssistantService, routeAskIntentToAssistant } from '@verb/intelligence';
 import { formatSecurityAuditMarkdown } from '@verb/permission-engine';
+import { WhisperCppRecognizer } from '@verb/speech-recognition';
 import {
   isTrustedChromeSender,
   sanitizeUntrustedFilename,
@@ -76,12 +77,35 @@ import {
   WorkspaceCreateSchema,
   WorkspaceIdSchema,
   WorkspaceUpdateSchema,
+  VoiceAudioChunkSchema,
+  VoiceClearHistorySchema,
+  VoiceDeleteModelSchema,
+  VoiceDictationStopSchema,
+  VoiceDownloadModelSchema,
+  VoiceInterruptSchema,
+  VoiceMuteSchema,
+  VoiceNoteCreateSchema,
+  VoiceNoteExportSchema,
+  VoiceNoteIdSchema,
+  VoiceNoteListSchema,
+  VoiceNotePatchSchema,
+  VoiceNotesStopRecordingSchema,
+  VoicePlaybackDoneSchema,
+  VoicePushToTalkSchema,
+  VoiceReadAloudSchema,
+  VoiceReportPermissionSchema,
+  VoiceSessionIdSchema,
+  VoiceSettingsPatchSchema,
+  VoiceStartSessionSchema,
+  VoiceTextInputSchema,
   ZoomActionSchema,
 } from '@verb/shared-types';
 import { BrowserWindowController, resolveDesktopPaths } from './browser-controller.js';
 import { SettingsStore } from './settings-store.js';
 import { VerbPulseService } from './ai-service.js';
 import { createElectronAutopilotDriver } from './autopilot-host.js';
+import { VoiceModelManager } from './voice-model-manager.js';
+import { VoiceService } from './voice-service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -95,6 +119,9 @@ let settingsStore: SettingsStore;
 let pulseService: VerbPulseService;
 let assistantService: AssistantService;
 let autopilotService: AutopilotService;
+let voiceService: VoiceService;
+let voiceModelManager: VoiceModelManager;
+let voiceRetentionTimer: NodeJS.Timeout | null = null;
 const sessionManager = new SessionManager();
 
 function broadcastPulseToAll(): void {
@@ -146,6 +173,7 @@ function createWindow(
       createWindow(false, { profileId });
     },
     onClosed: (winId) => {
+      voiceService?.disposeWindow(winId);
       controllers.delete(winId);
     },
     onAskIntent: async (windowCtrl, intent, activeTabId) => {
@@ -191,7 +219,8 @@ function createWindow(
         autopilotService?.handleUserBrowserNavigation(windowCtrl.getActiveProfileId(), tabId, url);
       }
     },
-    onProfileChanged: (nextProfileId) => {
+    onProfileChanged: (nextProfileId, windowCtrl) => {
+      voiceService?.handleProfileChanged(windowCtrl, nextProfileId);
       void autopilotService?.handleProfileSwitch(nextProfileId);
     },
     onTabClosed: (profileId, tabId) => {
@@ -214,6 +243,63 @@ function broadcastAllControllers(): void {
   for (const ctrl of controllers.values()) {
     ctrl.broadcastState();
   }
+}
+
+function findControllerByWebContentsId(webContentsId: number): BrowserWindowController | null {
+  for (const ctrl of controllers.values()) {
+    if (ctrl.win.isDestroyed() || ctrl.win.webContents.isDestroyed()) continue;
+    if (ctrl.win.webContents.id === webContentsId) return ctrl;
+  }
+  return null;
+}
+
+/**
+ * Trusted chrome microphone permission is audio-only and exists only while a
+ * voice session in that window is actively in `requesting_permission`.
+ * Website microphone prompts use profile/private sessions and are untouched.
+ */
+function isTrustedVoiceMicRequest(
+  wc: Electron.WebContents | null,
+  mediaType: 'video' | 'audio' | 'unknown' | undefined
+): boolean {
+  if (!wc || wc.isDestroyed() || mediaType !== 'audio') return false;
+  const ctrl = findControllerByWebContentsId(wc.id);
+  if (!ctrl || ctrl.isPrivateWindow) return false;
+  return Boolean(
+    voiceService?.getPendingMicPermissionSession(ctrl.windowId, ctrl.getActiveProfileId())
+  );
+}
+
+function assertVoiceGuardAllows(feature: string): void {
+  const guard = autopilotService.getGuardState();
+  if (guard.lockdownActive) {
+    throw new Error(`Emergency Lockdown is active: voice ${feature} is disabled.`);
+  }
+  if (guard.safeMode) {
+    throw new Error(`Safe Mode is on: voice ${feature} is disabled.`);
+  }
+}
+
+function registerTrustedVoiceMicPermissions(): void {
+  const appSession = session.defaultSession;
+  appSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    if (permission !== 'media') return false;
+    if (!details?.isMainFrame) return false;
+    return isTrustedVoiceMicRequest(wc, details.mediaType);
+  });
+  appSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission !== 'media') {
+      callback(false);
+      return;
+    }
+    const mediaTypes =
+      (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
+    if (mediaTypes.length !== 1 || mediaTypes[0] !== 'audio') {
+      callback(false);
+      return;
+    }
+    callback(isTrustedVoiceMicRequest(wc, 'audio'));
+  });
 }
 
 function registerApplicationMenu(): void {
@@ -314,6 +400,54 @@ function registerApplicationMenu(): void {
         },
         { type: 'separator' },
         { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Voice',
+      submenu: [
+        {
+          label: 'Open Voice Panel',
+          click: () => getFocusedController()?.win.webContents.send('verb:ui-panel', 'voice'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Start / Toggle Voice Conversation',
+          accelerator: 'CmdOrCtrl+Shift+V',
+          click: () => getFocusedController()?.win.webContents.send('verb:ui-focus', 'voice-toggle'),
+        },
+        {
+          label: 'Push-to-Talk Mode',
+          accelerator: 'CmdOrCtrl+Shift+Space',
+          click: () =>
+            getFocusedController()?.win.webContents.send('verb:ui-focus', 'voice-push-to-talk'),
+        },
+        {
+          label: 'Start Dictation',
+          accelerator: 'CmdOrCtrl+Shift+D',
+          click: () => getFocusedController()?.win.webContents.send('verb:ui-focus', 'voice-dictation'),
+        },
+        {
+          label: 'Start Voice Note',
+          accelerator: 'CmdOrCtrl+Alt+N',
+          click: () => getFocusedController()?.win.webContents.send('verb:ui-focus', 'voice-notes'),
+        },
+        {
+          label: 'Read Selection / Article Aloud',
+          accelerator: 'CmdOrCtrl+Alt+R',
+          click: () =>
+            getFocusedController()?.win.webContents.send('verb:ui-focus', 'voice-read-aloud'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Mute / Unmute Microphone',
+          accelerator: 'CmdOrCtrl+Shift+M',
+          click: () => getFocusedController()?.win.webContents.send('verb:ui-focus', 'voice-mute'),
+        },
+        {
+          label: 'Stop Voice (Interrupt)',
+          accelerator: 'CmdOrCtrl+Shift+Backspace',
+          click: () => getFocusedController()?.win.webContents.send('verb:ui-focus', 'voice-stop'),
+        },
       ],
     },
     {
@@ -1278,6 +1412,144 @@ function registerIpcHandlers(): void {
     broadcastGuardToAll();
     return res;
   });
+
+  // ---- Phase 7: Local Voice, Voice Notes, Dictation & Read Aloud ----
+  // Immediate control routes remain available during Safe Mode/Lockdown so
+  // speech, capture, and queued work can always be stopped.
+  ipcMain.handle('verb:voice:snapshot', async (event) => {
+    const ctrl = resolveTrustedController(event);
+    return await voiceService.getSnapshot(ctrl);
+  });
+  ipcMain.handle('verb:voice:settings-update', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const patch = VoiceSettingsPatchSchema.parse(raw ?? {});
+    return await voiceService.updateSettings(ctrl, patch);
+  });
+  ipcMain.handle('verb:voice:session-start', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceStartSessionSchema.parse(raw ?? {});
+    return await voiceService.startSession(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:permission-report', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceReportPermissionSchema.parse(raw);
+    return await voiceService.reportPermission(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:audio-chunk', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceAudioChunkSchema.parse(raw);
+    return await voiceService.handleAudioChunk(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:session-stop', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceSessionIdSchema.parse(raw);
+    return await voiceService.stopSession(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:interrupt', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceInterruptSchema.parse(raw ?? {});
+    return await voiceService.interrupt(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:mute', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceMuteSchema.parse(raw);
+    return await voiceService.setMuted(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:push-to-talk', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoicePushToTalkSchema.parse(raw);
+    return await voiceService.setPushToTalk(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:text-input', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceTextInputSchema.parse(raw);
+    return await voiceService.handleTextInput(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:read-aloud', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceReadAloudSchema.parse(raw ?? {});
+    return await voiceService.readAloud(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:playback-done', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoicePlaybackDoneSchema.parse(raw ?? {});
+    return await voiceService.handlePlaybackDone(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:notes-stop', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceNotesStopRecordingSchema.parse(raw);
+    return await voiceService.stopNotesRecording(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:dictation-stop', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceDictationStopSchema.parse(raw);
+    return await voiceService.stopDictation(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:notes-list', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceNoteListSchema.parse(raw ?? {});
+    if (!ctrl.isPrivateWindow) assertVoiceGuardAllows('notes');
+    return await voiceService.listNotes(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:notes-create', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceNoteCreateSchema.parse(raw);
+    if (!ctrl.isPrivateWindow) assertVoiceGuardAllows('notes');
+    return await voiceService.createNote(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:notes-update', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceNotePatchSchema.parse(raw);
+    if (!ctrl.isPrivateWindow) assertVoiceGuardAllows('notes');
+    return await voiceService.updateNote(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:notes-delete', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceNoteIdSchema.parse(raw);
+    if (!ctrl.isPrivateWindow) assertVoiceGuardAllows('notes');
+    return await voiceService.deleteNote(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:notes-export', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceNoteExportSchema.parse(raw);
+    if (!ctrl.isPrivateWindow) assertVoiceGuardAllows('notes');
+    const prepared = await voiceService.prepareNoteExport(ctrl, input);
+    if (!prepared) return { saved: false };
+    const safeName = sanitizeUntrustedFilename(
+      prepared.suggestedFileName,
+      prepared.format === 'markdown' ? 'voice-note.md' : 'voice-note.txt'
+    );
+    const ext = prepared.format === 'markdown' ? 'md' : 'txt';
+    const chosen = await dialog.showSaveDialog(ctrl.win, {
+      defaultPath: safeName,
+      filters: [{ name: prepared.format === 'markdown' ? 'Markdown' : 'Text', extensions: [ext] }],
+    });
+    if (chosen.canceled || !chosen.filePath) return { saved: false };
+    fs.writeFileSync(chosen.filePath, prepared.content, 'utf8');
+    return { saved: true, path: chosen.filePath };
+  });
+  ipcMain.handle('verb:voice:model-download', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceDownloadModelSchema.parse(raw);
+    if (!ctrl.isPrivateWindow) assertVoiceGuardAllows('model downloads');
+    return await voiceService.startModelDownload(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:model-download-cancel', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceDeleteModelSchema.parse(raw);
+    return await voiceService.cancelModelDownload(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:model-delete', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceDeleteModelSchema.parse(raw);
+    if (!ctrl.isPrivateWindow) assertVoiceGuardAllows('model management');
+    return await voiceService.deleteModel(ctrl, input);
+  });
+  ipcMain.handle('verb:voice:clear-history', async (event, raw) => {
+    const ctrl = resolveTrustedController(event);
+    const input = VoiceClearHistorySchema.parse(raw ?? {});
+    return await voiceService.clearHistory(ctrl, input);
+  });
 }
 
 app.whenReady().then(() => {
@@ -1341,6 +1613,7 @@ app.whenReady().then(() => {
       },
     },
     onStreamEvent: (streamEvent) => {
+      voiceService?.handleAssistantStreamEvent(streamEvent);
       for (const ctrl of controllers.values()) {
         if (ctrl.win.isDestroyed()) continue;
         if (ctrl.getActiveProfileId() !== streamEvent.profileId) continue;
@@ -1365,6 +1638,7 @@ app.whenReady().then(() => {
       getActiveController: getFocusedController,
     }),
     onSnapshotChanged: (profileId, snap) => {
+      voiceService?.handleAutopilotSnapshot(profileId, snap);
       for (const ctrl of controllers.values()) {
         if (ctrl.win.isDestroyed() || ctrl.isPrivateWindow) continue;
         if (ctrl.getActiveProfileId() !== profileId) continue;
@@ -1378,7 +1652,8 @@ app.whenReady().then(() => {
         }
       }
     },
-    onGuardStateChanged: () => {
+    onGuardStateChanged: (guardState) => {
+      voiceService?.handleGuardStateChanged(guardState);
       for (const ctrl of controllers.values()) {
         if (ctrl.win.isDestroyed()) continue;
         ctrl.broadcastState();
@@ -1392,6 +1667,50 @@ app.whenReady().then(() => {
   for (const p of db.listProfiles()) {
     autopilotService.recoverInterruptedOnStartup(p.id);
   }
+
+  const userDataPath = app.getPath('userData');
+  voiceModelManager = new VoiceModelManager({
+    modelsRoot: path.join(userDataPath, 'voice-models'),
+    db,
+    onProgress: (profileId, state) => {
+      voiceService?.handleModelProgress(profileId, state);
+    },
+  });
+  const voiceRecognizer = new WhisperCppRecognizer({
+    resolveModelPath: async (modelId, profileId) => {
+      if (!profileId) return null;
+      return await voiceModelManager.resolveModelPath(profileId, modelId);
+    },
+  });
+  voiceService = new VoiceService({
+    db,
+    modelManager: voiceModelManager,
+    recognizer: voiceRecognizer,
+    assistantService,
+    autopilotService,
+    getGuardState: () => autopilotService.getGuardState(),
+    onEvent: (windowId, event) => {
+      const ctrl = controllers.get(windowId);
+      if (!ctrl || ctrl.win.isDestroyed() || ctrl.win.webContents.isDestroyed()) return;
+      ctrl.win.webContents.send('verb:voice:event', event);
+    },
+    listControllers: () => Array.from(controllers.values()),
+    notesRoot: path.join(userDataPath, 'voice-notes'),
+  });
+  registerTrustedVoiceMicPermissions();
+  for (const p of db.listProfiles()) {
+    voiceService.runRetentionCleanup(p.id);
+  }
+  voiceRetentionTimer = setInterval(() => {
+    for (const p of db.listProfiles()) {
+      try {
+        voiceService.runRetentionCleanup(p.id);
+      } catch {
+        // Retention cleanup is retried on the next interval; voice usage stays unaffected.
+      }
+    }
+  }, 10 * 60_000);
+  if (typeof voiceRetentionTimer.unref === 'function') voiceRetentionTimer.unref();
 
   registerApplicationMenu();
   registerIpcHandlers();
@@ -1414,6 +1733,12 @@ app.on('before-quit', () => {
 });
 
 app.on('will-quit', () => {
+  if (voiceRetentionTimer) {
+    clearInterval(voiceRetentionTimer);
+    voiceRetentionTimer = null;
+  }
+  voiceService?.dispose();
+  voiceModelManager?.dispose();
   for (const ctrl of controllers.values()) {
     ctrl.dispose();
   }
