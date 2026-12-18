@@ -56,7 +56,36 @@ export const CancelTaskArgsSchema = z
   })
   .strict();
 
-export const TOOL_ARG_SCHEMAS: Record<AgentToolName, z.ZodTypeAny> = {
+export const DropdownArgsSchema = z
+  .object({ refId: z.string().min(1).max(32), optionText: z.string().max(200) })
+  .strict();
+export const HoverArgsSchema = z.object({ refId: z.string().min(1).max(32) }).strict();
+export const KeyboardShortcutArgsSchema = z
+  .object({ key: z.string().max(32), modifiers: z.array(z.enum(['ctrl', 'shift', 'alt', 'command']).optional()) })
+  .strict();
+export const TableExtractionArgsSchema = z
+  .object({ refId: z.string().min(1).max(32), maxRows: z.number().int().min(1).max(100).optional(), maxColumns: z.number().int().min(1).max(50).optional() })
+  .strict();
+export const ScreenshotArgsSchema = z
+  .object({ tabId: z.string().min(1).max(64), fullPage: z.boolean().default() })
+  .strict();
+export const FileUploadArgsSchema = z
+  .object({ refId: z.string().min(1).max(32), filePath: z.string().max(2048) })
+  .strict();
+export const HistoryArgsSchema = z.object({ steps: z.number().int().min(1).max(50) }).strict();
+
+// Extend AgentToolName to include the new tools
+export type ExtendedAgentToolName = 
+  | AgentToolName
+  | 'dropdown'
+  | 'hover'
+  | 'keyboardShortcut'
+  | 'tableExtraction'
+  | 'screenshot'
+  | 'fileUpload'
+  | 'handleNavigation';
+
+export const TOOL_ARG_SCHEMAS: Record<ExtendedAgentToolName, z.ZodTypeAny> = {
   navigate: NavigateArgsSchema,
   search: SearchArgsSchema,
   observePage: ObservePageArgsSchema,
@@ -71,19 +100,26 @@ export const TOOL_ARG_SCHEMAS: Record<AgentToolName, z.ZodTypeAny> = {
   extractLinks: ExtractLinksArgsSchema,
   waitForCondition: WaitForConditionArgsSchema,
   verifyCondition: VerifyConditionArgsSchema,
-  requestApproval: RequestApprovalArgsSchema,
   finishTask: FinishTaskArgsSchema,
   cancelTask: CancelTaskArgsSchema,
+  requestApproval: RequestApprovalArgsSchema,
+  dropdown: DropdownArgsSchema,
+  hover: HoverArgsSchema,
+  keyboardShortcut: KeyboardShortcutArgsSchema,
+  tableExtraction: TableExtractionArgsSchema,
+  screenshot: ScreenshotArgsSchema,
+  fileUpload: FileUploadArgsSchema,
+  handleNavigation: HistoryArgsSchema,
 };
 
 export function validateToolProposalArgs(
   tool: string,
   rawArgs: unknown
-): { ok: true; tool: AgentToolName; args: Record<string, unknown> } | { ok: false; reason: string } {
+): { ok: true; tool: ExtendedAgentToolName; args: Record<string, unknown> } | { ok: false; reason: string } {
   if (!(tool in TOOL_ARG_SCHEMAS)) {
     return { ok: false, reason: `Tool "${tool}" is not in the bounded Autopilot registry.` };
   }
-  const typedTool = tool as AgentToolName;
+  const typedTool = tool as ExtendedAgentToolName;
   const schema = TOOL_ARG_SCHEMAS[typedTool];
   const parsed = schema.safeParse(rawArgs ?? {});
   if (!parsed.success) {
