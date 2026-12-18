@@ -108,6 +108,9 @@ export async function observePageViaCdp(input: {
   const headings: string[] = [];
   const textFragments: string[] = [];
   const links: Array<{ text: string; url: string }> = [];
+  const formFields: Array<{ refId: string; [k: string]: unknown }> = [];
+  const interactiveElements: Array<{ refId: string; [k: string]: unknown }> = [];
+  const detectedPatterns: { hasSearchBox: boolean; hasLoginForm: boolean; hasNavigation: boolean; hasFooter: boolean } = { hasSearchBox: false, hasLoginForm: false, hasNavigation: false, hasFooter: false };
   let refCounter = 1;
 
   for (const node of nodes) {
@@ -216,6 +219,48 @@ export async function observePageViaCdp(input: {
 
     elements.push(observed);
     refHandles.set(refId, { element: observed, backendDOMNodeId: node.backendDOMNodeId });
+
+    // 9C: Classify form-related and interactive elements
+    const formRelatedRoles = new Set(['textbox', 'searchbox', 'combobox', 'email', 'password', 'tel']);
+    const isFormRelated = formRelatedRoles.has(role);
+    const isInteractive = INTERACTIVE_AX_ROLES.has(role);
+    const isDisabled = name && name.includes('disabled');
+    const isHidden = role === 'separator';
+
+    if (isFormRelated) {
+      formFields.push({
+        refId,
+        role,
+        name: redactSensitiveContextText(name).sanitized.slice(0, 120),
+        type: inputType || '',
+        isSensitive: sensitive,
+        isDisabled: isDisabled,
+      });
+    }
+
+    if (isInteractive) {
+      interactiveElements.push({
+        refId,
+        role,
+        name: redactSensitiveContextText(name).sanitized.slice(0, 120),
+      });
+    }
+
+    // 9C: Detect page patterns
+    const nameLower = (name || '').toLowerCase();
+    if (role === 'searchbox' || (role === 'textbox' && nameLower.includes('search'))) {
+      detectedPatterns.hasSearchBox = true;
+    }
+    if ((role === 'form' || role === 'groupbox') && nameLower.includes('login')) {
+      detectedPatterns.hasLoginForm = true;
+    }
+    if (nameLower && (nameLower.includes('menu') || nameLower.includes('nav'))) {
+      detectedPatterns.hasNavigation = true;
+    }
+    if (role === 'footer' || (nameLower && nameLower.includes('footer'))) {
+      detectedPatterns.hasFooter = true;
+    }
+
     if (elements.length >= 65) break;
   }
 
@@ -245,6 +290,17 @@ export async function observePageViaCdp(input: {
       elements,
       links,
       forms: [],
+      formFields,
+      interactiveElements,
+      pageMetadata: {
+        detectedTables: [],
+        pageStructure: {
+          mainRole: '',
+          landmarkRoles: [],
+          nestedFrames: 0,
+        },
+        detectedPatterns,
+      },
       observedAt: Date.now(),
       extractionDurationMs: Math.round(performance.now() - started),
     },

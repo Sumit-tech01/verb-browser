@@ -1298,6 +1298,9 @@ export interface AgentPageObservation {
   elements: AgentObservedElement[];
   links: Array<{ text: string; url: string }>;
   forms: Array<{ action: string; method: string; fieldCount: number }>;
+  formFields?: Array<{ refId: string; [k: string]: unknown }>;
+  interactiveElements?: Array<{ refId: string; [k: string]: unknown }>;
+  pageMetadata?: { detectedTables: Array<{ refId: string }>; pageStructure: { mainRole: string; landmarkRoles: string[]; nestedFrames: number; }; detectedPatterns: { hasSearchBox: boolean; hasLoginForm: boolean; hasNavigation: boolean; hasFooter: boolean; }; };
   observedAt: number;
   extractionDurationMs: number;
 }
