@@ -15,3 +15,5 @@ export { BrowserDriver } from './driver.js';
 export type { BrowserDriver } from './driver.js';
 
 export * from './schemas.js';
+
+export * from './ui/workflow-types.js';

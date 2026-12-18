@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verb Visual Workflow Builder</title>
+  <style>
+    :root {
+      --verb-primary: #2d3748;
+      --verb-secondary: #4a5568;
+      --verb-accent: #48bb78;
+      --verb-background: #f7fafc;
+      --verb-card: #ffffff;
+      --verb-text: #1a202c;
+      --verb-border: #e2e8f0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, sans-serif;
+      background: var(--verb-background);
+      color: var(--verb-text);
+      min-height: 100vh;
+      overflow: hidden;
+    }
+
+    .toolbar {
+      background: var(--verb-card);
+      border-bottom: 1px solid var(--verb-border);
+      padding: 8px 12px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .toolbar h1 {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--verb-primary);
+    }
+
+    .toolbar-actions {
+      display: flex;
+      gap: 4px;
+    }
+
+    .btn {
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--verb-border);
+      border-radius: 4px;
+      background: white;
+      color: var(--verb-text);
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .btn:hover {
+      border-color: var(--verb-accent);
+      background: #edf2f7;
+    }
+
+    .btn-primary {
+      background: var(--verb-accent);
+      color: white;
+      border-color: var(--verb-accent);
+    }
+
+    .btn-primary:hover {
+      background: #38a169;
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .canvas-container {
+      flex: 1;
+      min-height: 400px;
+      background: white;
+      border: 1px solid var(--verb-border);
+      overflow: auto;
+      position: relative;
+    }
+
+    .canvas {
+      min-height: 600px;
+      background: #fafafa;
+      padding: 20px;
+      position: relative;
+    }
+
+    .node-library {
+      width: 280px;
+      flex-shrink: 0;
+      background: var(--verb-card);
+      border-left: 1px solid var(--verb-border);
+      padding: 12px;
+      overflow-y: auto;
+    }
+
+    .node-library h3 {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--verb-secondary);
+      margin-bottom: 8px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid var(--verb-border);
+    }
+
+    .node-type {
+      background: var(--verb-background);
+      border: 1px solid var(--verb-border);
+      border-radius: 4px;
+      padding: 8px;
+      margin-bottom: 6px;
+      cursor: grab;
+      transition: background 0.2s;
+    }
+
+    .node-type:hover {
+      background: #edf2f7;
+      border-color: var(--verb-accent);
+    }
+
+    .node-type.dragging {
+      opacity: 0.8;
+    }
+
+    .node-type .name {
+      font-size: 12px;
+      color: var(--verb-text);
+    }
+
+    .node-type .desc {
+      font-size: 10px;
+      color: var(--verb-secondary);
+      margin-top: 2px;
+    }
+
+    .panel {
+      background: var(--verb-card);
+      border: 1px solid var(--verb-border);
+      border-radius: 6px;
+      padding: 12px;
+      margin-top: 12px;
+    }
+
+    .panel h4 {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--verb-primary);
+      margin-bottom: 8px;
+    }
+
+    .property-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .property-row label {
+      flex: 0 0 100px;
+      font-size: 12px;
+      color: var(--verb-secondary);
+    }
+
+    .property-row input,
+    .property-row select,
+    .property-row textarea {
+      flex: 1;
+      padding: 4px 6px;
+      font-size: 12px;
+      border: 1px solid var(--verb-border);
+      border-radius: 3px;
+      background: white;
+    }
+
+    .property-row textarea {
+      min-height: 40px;
+      resize: vertical;
+    }
+
+    .connection-line {
+      position: absolute;
+      background: var(--verb-accent);
+      height: 2px;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .node {
+      min-height: 40px;
+      padding: 8px 12px;
+      background: var(--verb-background);
+      border: 1px solid var(--verb-border);
+      border-radius: 6px;
+      position: relative;
+      cursor: move;
+      font-size: 12px;
+      color: var(--verb-text);
+      transition: border-color 0.2s;
+    }
+
+    .node:hover {
+      border-color: var(--verb-accent);
+    }
+
+    .node.selected {
+      border: 2px solid var(--verb-accent);
+      background: #edf2f7;
+    }
+
+    .node .node-label {
+      font-weight: 500;
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    .node .node-desc {
+      font-size: 10px;
+      color: var(--verb-secondary);
+    }
+
+    .node .close-btn {
+      position: absolute;
+      right: 4px;
+      top: 4px;
+      opacity: 0;
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .node.selected .close-btn {
+      opacity: 1;
+    }
+
+    .node:focus {
+      outline: none;
+      border-color: var(--verb-accent);
+    }
+
+    .node:focus .close-btn {
+      opacity: 1;
+    }
+
+    .status-bar {
+      background: var(--verb-card);
+      border-top: 1px solid var(--verb-border);
+      padding: 6px 12px;
+      font-size: 11px;
+      color: var(--verb-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .workflow-name input {
+      padding: 4px 6px;
+      font-size: 12px;
+      border: 1px solid var(--verb-border);
+      border-radius: 3px;
+      background: white;
+      width: 300px;
+    }
+
+    .node-type[data-type="navigate"] { border-left: 3px solid #3182ce; }
+    .node-type[data-type="click"] { border-left: 3px solid #48bb78; }
+    .node-type[data-type="type"] { border-left: 3px solid #e53e3e; }
+    .node-type[data-type="scroll"] { border-left: 3px solid #d69e2e; }
+    .node-type[data-type="dropdown"] { border-left: 3px solid #805ad5; }
+    .node-type[data-type="hover"] { border-left: 3px solid #ed8936; }
+    .node-type[data-type="keyboardShortcut"] { border-left: 3px solid #9013fe; }
+    .node-type[data-type="screenshot"] { border-left: 3px solid #42b983; }
+    .node-type[data-type="fileUpload"] { border-left: 3px solid #fc8181; }
+    .node-type[data-type="handleNavigation"] { border-left: 3px solid #63b3ed; }
+    .node-type[data-type="wait"] { border-left: 3px solid #718096; }
+    .node-type[data-type="approval"] { border-left: 3px solid #ed5565; }
+    .node-type[data-type="conditional"] { border-left: 3px solid #f6ad55; }
+    .node-type[data-type="retry"] { border-left: 3px solid #48bb78; }
+    .node-type[data-type="loop"] { border-left: 3px solid #f6ad55; }
+
+    #workflowTitle {
+      flex: 1;
+      min-width: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>Verb Visual Workflow Builder</h1>
+    <div class="toolbar-actions">
+      <button class="btn btn-primary" id="btnNew">New Workflow</button>
+      <button class="btn" id="btnImport">Import</button>
+      <button class="btn" id="btnExport">Export</button>
+      <button class="btn" id="btnRun">Run Workflow</button>
+      <span id="workflowTitle">Untitled Workflow</span>
+    </div>
+  </div>
+
+  <div class="canvas-container" id="canvasContainer">
+    <div class="canvas" id="canvas">
+      <div class="node-library" id="nodeLibrary">
+        <h3>Actions</h3>
+        
+        <div class="node-type" data-type="navigate" draggable="true">
+          <div class="name">Navigate</div>
+          <div class="desc">Go to URL</div>
+        </div>
+
+        <div class="node-type" data-type="click" draggable="true">
+          <div class="name">Click</div>
+          <div class="desc">Click element</div>
+        </div>
+
+        <div class="node-type" data-type="type" draggable="true">
+          <div class="name">Type Text</div>
+          <div class="desc">Enter text into field</div>
+        </div>
+
+        <div class="node-type" data-type="scroll" draggable="true">
+          <div class="name">Scroll</div>
+          <div class="desc">Scroll page</div>
+        </div>
+
+        <div class="node-type" data-type="dropdown" draggable="true">
+          <div class="name">Select Dropdown</div>
+          <div class="desc">Select option</div>
+        </div>
+
+        <div class="node-type" data-type="hover" draggable="true">
+          <div class="name">Hover</div>
+          <div class="desc">Hover over element</div>
+        </div>
+
+        <div class="node-type" data-type="keyboardShortcut" draggable="true">
+          <div class="name">Keyboard Shortcut</div>
+          <div class="desc">Press key combo</div>
+        </div>
+
+        <div class="node-type" data-type="screenshot" draggable="true">
+          <div class="name">Screenshot</div>
+          <div class="desc">Capture screenshot</div>
+        </div>
+
+        <div class="node-type" data-type="fileUpload" draggable="true">
+          <div class="name">File Upload</div>
+          <div class="desc">Upload file</div>
+        </div>
+
+        <div class="node-type" data-type="handleNavigation" draggable="true">
+          <div class="name">Handle Navigation</div>
+          <div class="desc">Navigate history</div>
+        </div>
+
+        <div class="node-type" data-type="wait" draggable="true">
+          <div class="name">Wait</div>
+          <div class="desc">Wait for condition</div>
+        </div>
+
+        <div class="node-type" data-type="approval" draggable="true">
+          <div class="name">Approval</div>
+          <div class="desc">Require human approval</div>
+        </div>
+
+        <div class="node-type" data-type="conditional" draggable="true">
+          <div class="name">Conditional</div>
+          <div class="desc">If/else branch</div>
+        </div>
+
+        <div class="node-type" data-type="retry" draggable="true">
+          <div class="name">Retry</div>
+          <div class="desc">Retry on failure</div>
+        </div>
+
+        <div class="node-type" data-type="loop" draggable="true">
+          <div class="name">Loop</div>
+          <div class="desc">Bounded loop</div>
+        </div>
+      </node-library>
+
+      <div id="workspace">
+        <!-- Workflow nodes go here -->
+      </div>
+    </div>
+  </div>
+
+  <div class="status-bar">
+    <span>Ready</span>
+    <span id="nodeCount">0 steps</span>
+  </div>
+
+  <script>
+    // Workflow Builder State
+    let workflow = {
+      id: crypto.randomUUID(),
+      name: 'Untitled Workflow',
+      steps: [],
+      connections: [],
+      version: 1,
+      createdAt: Date.now(),
+      lastModified: Date.now()
+    };
+
+  let selectedNode = null;
+  let isPanning = false;
+  let panOffset = { x: 0, y: 0 };
+  let isConnecting = false;
+  let connectionStart = null;
+  let draggedNode = null;
+  let dragOffset = { x: 0, y: 0 };
+  let undoStack = [];
+  let redoStack = [];
+
+  const canvas = document.getElementById('canvas');
+  const nodeLibrary = document.getElementById('nodeLibrary');
+  const workspace = document.getElementById('workspace');
+  const workflowTitle = document.getElementById('workflowTitle');
+  const nodeCount = document.getElementById('nodeCount');
+  const btnRun = document.getElementById('btnRun');
+
+  // Render workflow steps on canvas
+  function renderWorkflow() {
+    // Clear workspace
+    workspace.innerHTML = '';
+
+    // Render connections first (so they appear behind nodes)
+    renderConnections();
+
+    // Render each step
+    workflow.steps.forEach((step, stepIndex) => {
+      const node = createNode(step, stepIndex);
+      workspace.appendChild(node);
+    });
+
+    nodeCount.textContent = `${workflow.steps.length} step(s)`;
+  }
+
+  function createNode(step, stepIndex) {
+    const node = document.createElement('div');
+    node.className = 'node';
+    node.dataset.StepIndex = stepIndex;
+    node.draggable = true;
+
+    // Set node style based on type
+    const typeMap = {
+      navigate: '#3182ce',
+      click: '#48bb78',
+      type: '#e53e3e',
+      scroll: '#d69e2e',
+      dropdown: '#805ad5',
+      hover: '#ed8936',
+      keyboardShortcut: '#9013fe',
+      screenshot: '#42b983',
+      fileUpload: '#fc8181',
+      handleNavigation: '#63b3ed',
+      wait: '#718096',
+      approval: '#ed5565',
+      conditional: '#f6ad55',
+      retry: '#48bb78',
+      loop: '#f6ad55'
+    };
+
+    const typeColors = {
+      navigate: 'navigate',
+      click: 'click',
+      type: 'type',
+      scroll: 'scroll',
+      dropdown: 'dropdown',
+      hover: 'hover',
+      keyboardShortcut: 'keyboardShortcut',
+      screenshot: 'screenshot',
+      fileUpload: 'fileUpload',
+      handleNavigation: 'handleNavigation',
+      wait: 'wait',
+      approval: 'approval',
+      conditional: 'conditional',
+      retry: 'retry',
+      loop: 'loop'
+    };
+
+    node.style.borderLeftColor = typeColors[step.type] || '#63b3ed';
+    node.style.borderLeftWidth = '3px';
+
+    node.innerHTML = `
+      <div class="node-label">${step.description || `Step ${stepIndex + 1}`}</div>
+      <div class="node-desc">${step.toolHint || ''}</div>
+      <span class="close-btn">&times;</span>
+    `;
+
+    // Edit inline
+    const label = node.querySelector('.node-label');
+    let isEditing = false;
+
+    label.addEventListener('click', (e) => {
+      if (isEditing || selectedNode !== node) return;
+      isEditing = true;
+      const originalText = label.textContent;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = originalText;
+      input.style.cssText = 'width: 100%; padding: 2px 4px; font-size: 12px; border: 1px solid #d69e2e; border-radius: 3px;';
+      label.textContent = '';
+      label.appendChild(input);
+      input.focus();
+      input.select();
+
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const newText = input.value.trim() || `Step ${stepIndex + 1}`;
+          label.textContent = newText;
+          isEditing = false;
+        } else if (e.key === 'Escape') {
+          label.textContent = originalText;
+          isEditing = false;
+        }
+      });
+
+      input.addEventListener('blur', () => {
+        const newText = input.value.trim() || `Step ${stepIndex + 1}`;
+        label.textContent = newText;
+        isEditing = false;
+      });
+    });
+
+    // Close button
+    const closeBtn = node.querySelector('.close-btn');
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeStep(stepIndex);
+    });
+
+    // Make node draggable
+    node.addEventListener('dragstart', (e) => {
+      draggedNode = node;
+      dragOffset = {
+        x: e.clientX - node.getBoundingClientRect().left,
+        y: e.clientY - node.getBoundingClientRect().top
+      };
+      node.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+    });
+
+    node.addEventListener('dragend', () => {
+      if (draggedNode === node) {
+        // Drop handling - could reorder steps
+      }
+      draggedNode = null;
+      node.classList.remove('dragging');
+    });
+
+    // Click to select
+    node.addEventListener('click', (e) => {
+      if (e.target.classList.contains('close-btn')) return;
+      if (e.target.classList.contains('node-label') && isEditing) return;
+
+      // Deselect previously selected
+      document.querySelectorAll('.node.selected').forEach(n => n.classList.remove('selected'));
+
+      // Toggle selection
+      if (selectedNode === node) {
+        node.classList.remove('selected');
+        selectedNode = null;
+      } else {
+        node.classList.add('selected');
+        selectedNode = node;
+      }
+    });
+
+    // double-click to edit
+    node.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      if (selectedNode === node) {
+        label.click();
+      }
+    });
+
+    return node;
+  }
+
+  function renderConnections() {
+    workspace.querySelectorAll('.connection-line').forEach(el => el.remove());
+
+    workflow.connections.forEach(conn => {
+      const startNode = document.querySelector(`[data-StepIndex="${conn.from}"]`);
+      const endNode = document.querySelector(`[data-StepIndex="${conn.to}"]`);
+
+      if (!startNode || !endNode) return;
+
+      // Get center positions
+      const startRect = startNode.getBoundingClientRect();
+      const endRect = endNode.getBoundingClientRect();
+      const canvasRect = canvas.getBoundingClientRect();
+
+      const startX = startRect.left - canvasRect.left + startRect.width / 2;
+      const startY = startRect.top - canvasRect.top + startRect.height / 2;
+      const endX = endRect.left - canvasRect.left + endRect.width / 2;
+      const endY = endRect.top - canvasRect.top + endRect.height / 2;
+
+      const line = document.createElement('div');
+      line.className = 'connection-line';
+      
+      // Simple linear connection for now
+      const dx = endX - startX;
+      const dy = endY - startY;
+      const length = Math.max(Math.sqrt(dx * dx + dy * dy), 20);
+      
+      line.style.width = `${length}px`;
+      line.style.left = `${startX}px`;
+      line.style.top = `${startY}px`;
+      line.style.transform = `rotate(${Math.atan2(dy, dx) * 180 / Math.PI}deg)`;
+
+      workspace.appendChild(line);
+    });
+  }
+
+  // Add a new step to the workflow
+  function addStep(stepType, description) {
+    const stepIndex = workflow.steps.length;
+    const step = {
+      id: crypto.randomUUID(),
+      type: stepType,
+      description: description || getDefaultDescription(stepType),
+      toolHint: getDefaultToolHint(stepType),
+      outputVariable: undefined,
+      inputVariables: {},
+      requiresApproval: stepType === 'approval',
+      retry: { maxAttempts: 3, delayMs: 1000 },
+      loop: { maxIterations: 1 },
+      whenMet: undefined,
+      elseStepIndex: undefined,
+      onFailure: undefined,
+      checkpointId: undefined
+    };
+
+    workflow.steps.push(step);
+    workflow.lastModified = Date.now();
+    renderWorkflow();
+    updateUndoRedo();
+    return step;
+  }
+
+  function getDefaultDescription(type) {
+    const maps = {
+      navigate: 'Navigate to URL',
+      click: 'Click element',
+      type: 'Type text',
+      scroll: 'Scroll page',
+      dropdown: 'Select option',
+      hover: 'Hover over element',
+      keyboardShortcut: 'Press keyboard shortcut',
+      screenshot: 'Capture screenshot',
+      fileUpload: 'Upload file',
+      handleNavigation: 'Navigate history',
+      wait: 'Wait for condition',
+      approval: 'Require approval',
+      conditional: 'Condition',
+      retry: 'Retry on failure',
+      loop: 'Bounded loop'
+    };
+    return maps[type] || 'Step';
+  }
+
+  function getDefaultToolHint(type) {
+    const maps = {
+      navigate: 'URL to navigate to',
+      click: 'Element refId to click',
+      type: 'Text to type into field',
+      scroll: 'Direction and amount',
+      dropdown: 'Option text to select',
+      hover: 'Element refId to hover over',
+      keyboardShortcut: 'Key and modifiers (ctrl+shift+k)',
+      screenshot: 'Full page screenshot',
+      fileUpload: 'File path to upload',
+      handleNavigation: 'Number of steps',
+      wait: 'Verification predicate to wait for',
+      approval: 'Action type requiring approval',
+      conditional: 'Condition to evaluate',
+      retry: 'Max attempts and delay',
+      loop: 'Max iterations'
+    };
+    return maps[type] || '';
+  }
+
+  // Remove a step and update indices
+  function removeStep(stepIndex) {
+    // Remove connections involving this step
+    workflow.connections = workflow.connections.filter(c => c.from !== stepIndex && c.to !== stepIndex);
+
+    // Remove the step
+    workflow.steps = workflow.steps.filter((_, i) => i !== stepIndex);
+
+    // Re-index steps
+    workflow.steps.forEach((step, i) => {
+      step.stepIndex = i;
+    });
+
+    workflow.lastModified = Date.now();
+    renderWorkflow();
+    updateUndoRedo();
+  }
+
+  // Undo/Redo support
+  function saveStateForUndo() {
+    undoStack.push({
+      workflow: JSON.parse(JSON.stringify(workflow)),
+      timestamp: Date.now()
+    });
+    // Limit undo stack
+    if (undoStack.length > 20) {
+      undoStack.shift();
+    }
+    redoStack = [];
+  }
+
+  function updateUndoRedo() {
+    // No UI buttons yet, but maintaining the stack
+  }
+
+  // Import workflow JSON
+  function importWorkflow(jsonStr) {
+    try {
+      saveStateForUndo();
+      const imported = JSON.parse(jsonStr);
+      // Merge steps and connections, preserving existing data
+      if (imported.steps) {
+        workflow.steps = imported.steps.map(s => ({
+          id: s.id,
+          type: s.type,
+          description: s.description,
+          toolHint: s.toolHint,
+          outputVariable: s.outputVariable,
+          inputVariables: s.inputVariables || {},
+          requiresApproval: s.requiresApproval || false,
+          retry: s.retry || { maxAttempts: 3, delayMs: 1000 },
+          loop: s.loop || { maxIterations: 1 },
+          whenMet: s.whenMet,
+          elseStepIndex: s.elseStepIndex,
+          onFailure: s.onFailure,
+          checkpointId: s.checkpointId,
+          stepIndex: s.stepIndex
+        }));
+      }
+      if (imported.connections) {
+        workflow.connections = imported.connections;
+      }
+      if (imported.name) {
+        workflow.name = imported.name;
+      }
+      workflow.version = imported.version || 1;
+      workflow.lastModified = Date.now();
+      renderWorkflow();
+      updateUndoRedo();
+      console.log('Workflow imported successfully');
+    } catch (e) {
+      console.error('Failed to import workflow:', e);
+    }
+  }
+
+  // Export workflow JSON
+  function exportWorkflow() {
+    const exportData = {
+      name: workflow.name,
+      steps: workflow.steps,
+      connections: workflow.connections,
+      version: workflow.version,
+      exportedAt: Date.now()
+    };
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${workflow.name.replace(/[^a-z0-9]/gi, '_')}_workflow_v${workflow.version}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // Run workflow (preview/execute)
+  function runWorkflow() {
+    if (workflow.steps.length === 0) {
+      alert('No steps in workflow');
+      return;
+    }
+    // In a full implementation, this would dispatch through the BoundedToolExecutor
+    // For now, show a summary
+    const stepDescriptions = workflow.steps.map(s => `${s.stepIndex + 1}. ${s.description}`).join('\n');
+    alert(`Workflow: ${workflow.name}\n\nSteps:\n${stepDescriptions}\n\nConnections: ${workflow.connections.length}\n\n(Note: Full execution requires integration with BoundedToolExecutor)`);
+  }
+
+  // Node drag handling
+  workspace.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  });
+
+  workspace.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (!draggedNode) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    // Find what was dropped on
+    const droppedOn = document.elementFromPoint(x, y);
+    if (droppedOn && droppedOn.classList.contains('node')) {
+      const stepIndex = parseInt(droppedNode.dataset.StepIndex);
+      // Could implement reordering or connection creation here
+      console.log('Dropped on step', stepIndex);
+    }
+
+    draggedNode = null;
+  });
+
+  // Tool type selection creates steps
+  nodeLibrary.addEventListener('click', (e) => {
+    const nodeType = e.target.closest('.node-type');
+    if (!nodeType) return;
+
+    e.dataTransfer && e.dataTransfer.clearData();
+
+    const type = nodeType.dataset.type;
+    const defaultDesc = getDefaultDescription(type);
+    const step = addStep(type, defaultDesc);
+
+    // Select the new step
+    document.querySelectorAll('.node.selected').forEach(n => n.classList.remove('selected'));
+    const newNodes = workspace.querySelectorAll(`[data-StepIndex="${step.stepIndex}"]`);
+    if (newNodes.length > 0) {
+      newNodes[0].classList.add('selected');
+      selectedNode = newNodes[0];
+    }
+  });
+
+  // Workflow name edit
+  workflowTitle.addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = workflow.name;
+    input.style.cssText = 'width: 300px; padding: 4px 6px; font-size: 12px; border: 1px solid var(--verb-border); border-radius: 3px; background: white;';
+    const current = workflowTitle.textContent;
+    workflowTitle.textContent = '';
+    workflowTitle.appendChild(input);
+    input.focus();
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const newName = input.value.trim() || 'Untitled Workflow';
+        workflow.name = newName;
+        workflowTitle.textContent = newName;
+        workflowTitle.removeChild(input);
+      } else if (e.key === 'Escape') {
+        workflowTitle.textContent = current;
+        workflowTitle.removeChild(input);
+      }
+    });
+
+    input.addEventListener('blur', () => {
+      const newName = input.value.trim() || 'Untitled Workflow';
+      workflow.name = newName;
+      workflowTitle.textContent = newName;
+      workflowTitle.removeChild(input);
+    });
+  });
+
+  // Button handlers
+  btnNew.addEventListener('click', () => {
+    if (confirm('Create new workflow? Unsaved changes will be lost.')) {
+      saveStateForUndo();
+      workflow = {
+        id: crypto.randomUUID(),
+        name: 'Untitled Workflow',
+        steps: [],
+        connections: [],
+        version: 1,
+        createdAt: Date.now(),
+        lastModified: Date.now()
+      };
+      renderWorkflow();
+      workflowTitle.textContent = workflow.name;
+      updateUndoRedo();
+    }
+  });
+
+  btnImport.addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    input.click();
+
+    input.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        importWorkflow(e.target.result);
+      };
+      reader.readAsText(file);
+    });
+  });
+
+  btnExport.addEventListener('click', exportWorkflow);
+
+  btnRun.addEventListener('click', runWorkflow);
+
+  // Initial render
+  renderWorkflow();
+  workflowTitle.textContent = workflow.name;
+
+  console.log('Verb Visual Workflow Builder initialized');
+  </script>
+</body>
+</html>
