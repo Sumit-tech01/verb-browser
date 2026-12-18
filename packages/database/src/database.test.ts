@@ -78,7 +78,7 @@ describe('@verb/database', () => {
       // Simulate upgrading a Phase 2 v1-only database without data loss
       const upgradePath = path.join(tmpDir, 'phase2-upgrade.sqlite');
       const v1Only = new VerbDatabase(upgradePath);
-      runMigrations(v1Only.db, [MIGRATIONS[0]!]);
+      runMigrations(v1Only.db, 0);
       v1Only.db
         .prepare('INSERT INTO profiles (id, name, color, icon, partition, is_default, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
         .run('prof-p2', 'Personal', '#A3E635', 'user', 'persist:verb-default', Date.now());

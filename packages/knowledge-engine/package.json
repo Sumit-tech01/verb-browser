@@ -1,0 +1,25 @@
+{
+  "name": "@verb/knowledge-engine",
+  "version": "0.1.0-phase8",
+  "private": true,
+  "description": "Verb Knowledge Engine — local document ingestion, chunking, metadata, and indexing infrastructure.",
+  "packageManager": "pnpm@10.34.10",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@verb/database": "workspace:*",
+    "@verb/model-manager": "workspace:*",
+    "@verb/shared-types": "workspace:*",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.4"
+  }
+}
