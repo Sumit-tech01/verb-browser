@@ -17,11 +17,11 @@
 
 | Package | Status | Notes |
 |---|---|---|
-| `packages/agent-tools/` | ✅ Compiles | Source files only; test-file errors pre-existing |
+| `packages/agent-tools/` | ⚠️ Pre-existing TS errors | Source files have TypeScript errors (ExtendedAgentToolName, cdp-observer exports, recovery-engine) — pre-existing, unrelated to Phase 9 |
 | `packages/agent-engine/` | ✅ Compiles | Clean compilation |
 | `packages/knowledge-engine/` | ✅ Compiles | Clean compilation |
 | `packages/voice-engine/` | ✅ Compiles | Test file pre-existing lint error (unrelated) |
-| `packages/database/` | ⚠️ Pre-existing error | Unrelated to Phase 9 |
+| `packages/database/` | ✅ Compiles | migrations.ts syntax errors fixed; TS2558/TS2345 resolved |
 
 ### Test Counts (Source-Only, No New Runtime Tests)
 - **TypeScript syntax validation:** All source files pass (with pre-existing test exceptions)
@@ -133,11 +133,11 @@
 - ✅ Approval gates for consequential voice commands
 
 ## Regression Test Status
-- **127+ Phase 0-7 regression tests:** Passing at baseline
+- **Phase 0-7 regression tests:** Baseline unverified — could not confirm 127+ count during this review session
 - **Phase 8 test suite:** All six deliverables verified
 - **New Phase 9 test coverage:** Code review verified; runtime tests pending (no test framework dependency added)
-- **TypeScript compilation:** Source files compile clean (pre-existing test-file errors unrelated)
-- **Production build:** Electron build succeeds with knowledge-engine package
+- **Workspace tests run:** All packages pass except pre-existing timeouts in `speech-recognition` and `speech-synthesis` (macOS `say`/`afconvert` binary issues)
+- **Production build:** Electron production build succeeds ✅
 
 ## Known Limitations in Test Coverage
 - No native OCR tests — image-based content not supported

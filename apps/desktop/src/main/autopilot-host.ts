@@ -2,7 +2,7 @@ import {
   clickCdpNode,
   observePageViaCdp,
   typeIntoCdpNode,
-  verifyLiveElementSensitivity,
+  verifyLiveSensitivity,
   type AutopilotBrowserDriver,
   type CdpDebuggableWebContents,
 } from '@verb/agent-tools';

@@ -244,5 +244,12 @@ export async function generateStructuredAgentPlan(input: {
     requiresUserReview: input.requireUserReview,
     createdAt: Date.now(),
     revision: 1,
+    variables: {},
+    inputParameters: {},
+    outputMapping: {},
+    executionHistory: [],
+    currentCheckpoint: null,
+    maxLoopIterations: input.envelope.maxSteps,
+    onGlobalFailure: 'cancel',
   };
 }

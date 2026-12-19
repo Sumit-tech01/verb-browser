@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { VerbDatabase } from '@verb/database';
+import { VerbDatabase, runMigrations } from '@verb/database';
 import type { AiProvider, AiRuntimeManager } from '@verb/ai-runtime';
 import {
   AssistantService,
@@ -115,9 +115,10 @@ describe('@verb/intelligence', () => {
   let dbPath: string;
   let db: VerbDatabase;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     dbPath = makeTmpDbPath();
     db = new VerbDatabase(dbPath);
+    await runMigrations(db.db);
     db.init();
   });
 

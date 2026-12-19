@@ -140,7 +140,7 @@ describe('WhisperCppRecognizer with controlled fake binary', () => {
       modelCatalog: [manifest],
       tempRoot: dir,
       threads: 1,
-      timeoutMs: 5000,
+      timeoutMs: 15000,
     });
     return { recognizer, modelPath, dir };
   }

@@ -330,7 +330,7 @@ export async function verifyLiveElementSensitivity(
   });
 }
 
-async function getNodeCenterCdp(
+export async function getNodeCenterCdp(
   wc: CdpDebuggableWebContents,
   backendNodeId: number
 ): Promise<{ x: number; y: number }> {
@@ -360,6 +360,20 @@ async function getNodeCenterCdp(
     x: (pts[0]! + pts[2]! + pts[4]! + pts[6]!) / 4,
     y: (pts[1]! + pts[3]! + pts[5]! + pts[7]!) / 4,
   };
+}
+
+export async function getNodeBoxCdp(
+  wc: CdpDebuggableWebContents,
+  backendNodeId: number
+): Promise<{ content: number[]; border: number[] }> {
+  await ensureDebuggerAttached(wc);
+  const box = (await wc.debugger.sendCommand('DOM.getBoxModel', {
+    backendNodeId,
+  })) as { model?: { content?: number[]; border?: number[] } };
+  if (!box.model?.content || !box.model?.border) {
+    throw new Error('Target element is detached or has zero layout geometry.');
+  }
+  return { content: box.model.content, border: box.model.border };
 }
 
 export async function clickCdpNode(

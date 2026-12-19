@@ -23,11 +23,23 @@ async function recoverStaleElement(
     // In a full CDP implementation, we'd use DOM.describeNode with the stored ID
     // and check if the element is still attached
 
-    // Verify live sensitivity first
-    const isSens = await verifyLiveElementSensitivity(wc, {
-      refId,
-      backendDOMNodeId: previousBackendNodeId,
-    } as any);
+    // Get a current observation to find the element
+    const obs = await observePageViaCdp({
+      wc: wc,
+      profileId: 'current',
+      tabId: 'current',
+      navigationEpoch: 0,
+      observationGen: 0,
+      visibleInLayout: true,
+    });
+
+    const previousElement = obs.refHandles.get(refId);
+    if (!previousElement) {
+      return null;
+    }
+
+    // Verify live sensitivity with full 3 args
+    const isSens = await verifyLiveElementSensitivity(wc, previousElement.element, previousElement.backendDOMNodeId);
 
     if (isSens) {
       return null; // Element became sensitive, can't recover
@@ -163,7 +175,7 @@ async function recoverNavigation(
 ): Promise<{ success: boolean; newObservation: AgentPageObservation } | null> {
   try {
     // Re-observation the page after navigation
-    const newObservation = await observePageViaCdp({
+    const result = await observePageViaCdp({
       wc: wc,
       profileId: profileId,
       tabId: 'current',
@@ -174,6 +186,8 @@ async function recoverNavigation(
       scrollHeight: 0,
       viewportHeight: 0,
     });
+
+    const newObservation = result.observation;
 
     // Check if we're on the same page (URL match)
     const urlMatch = newObservation.url === previousObservation.url;
@@ -290,11 +304,8 @@ export {
   recoverNavigation,
   createTimeoutError,
   checkNetworkStatus,
-  InterruptionReason,
-  InterruptionRecord,
   generateFailureExplanation,
   restoreFromCheckpoint,
-  SelectorFallback,
-  RecoveryStatus,
-  NetworkStatus,
 };
+
+export type { InterruptionReason, InterruptionRecord, SelectorFallback, RecoveryStatus, NetworkStatus };

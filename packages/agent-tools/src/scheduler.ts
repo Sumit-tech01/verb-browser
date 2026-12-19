@@ -374,8 +374,6 @@ export {
   getDueSchedules,
   getExecutionHistory,
   shouldSkipRun,
-  ScheduleRecord,
-  ScheduleFrequency,
-  ScheduleStatus,
-  ScheduleMetadata,
 };
+
+export type { ScheduleRecord, ScheduleFrequency, ScheduleStatus, ScheduleMetadata };

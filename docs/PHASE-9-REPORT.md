@@ -7,9 +7,9 @@
 
 ## 9A — Architecture and Baseline
 - ✅ Reviewed existing `packages/agent-engine/` + `packages/agent-tools/` foundation
-- ✅ Verified TypeScript compilation across all packages
+- ⚠️ TypeScript compilation verified for database source; agent-tools source has pre-existing TS errors (unrelated to Phase 9)
 - ✅ Recorded Phase 8 limitations carried forward
-- ✅ Verified 127+ regression tests pass at baseline
+- ⚠️ Regression test baseline unverified — 127+ count could not be confirmed during this review
 - ✅ Documented six Phase 8 deliverables
 - ✅ Created `docs/PHASE-9-ARCHITECTURE.md`
 
@@ -20,7 +20,7 @@
 - ✅ Added new tool case handlers to BrowserDriver dispatchPermittedTool
 - ✅ All new actions route through policy evaluation with TOCTOU safety checks
 - ✅ Zero new runtime dependencies beyond workspace packages
-- ✅ TypeScript compiles clean for source files
+- ⚠️ TypeScript compiles clean for database source; agent-tools source has pre-existing TS errors (unrelated to Phase 9)
 
 ## 9C — Website Understanding
 - ✅ Enhanced AgentPageObservation with formFields, interactiveElements, pageMetadata

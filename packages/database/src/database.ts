@@ -171,17 +171,26 @@ export class VerbDatabase {
   }
 
   async init(): Promise<{ appliedMigrations: number[]; integrityOk: boolean }> {
+    // Ensure profiles table exists first (before any other operations)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS profiles (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        partition TEXT NOT NULL UNIQUE,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    const appliedMigrations = await runMigrations(this.db);
     const integrity = this.checkIntegrity();
     if (!integrity.ok) {
       throw new Error(`SQLite integrity check failed: ${integrity.detail}`);
     }
-
-    // Ensure base schema (schema_migrations table) exists before running migrations
-    await this.db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);');
-
-    const appliedMigrations = await runMigrations(this.db);
-    this.seedDefaultsIfEmpty();
-    return { appliedMigrations, integrityOk: true };
+    await this.seedDefaultsIfEmpty();
+    this.closed = false;
+    return { appliedMigrations: Array.isArray(appliedMigrations) ? appliedMigrations : (appliedMigrations ? [1] : []), integrityOk: integrity.ok };
   }
 
   checkIntegrity(): { ok: boolean; detail: string } {
@@ -221,9 +230,45 @@ export class VerbDatabase {
     this.db.close();
   }
 
-  private seedDefaultsIfEmpty(): void {
-    const countRow = this.db.prepare('SELECT COUNT(*) as cnt FROM profiles').get() as { cnt: number };
-    if (countRow.cnt === 0) {
+  private async seedDefaultsIfEmpty(): Promise<void> {
+      const MAX_RETRIES = 5;
+  const DELAY_MS = 50;
+
+  const checkProfiles = async (): Promise<boolean> => {
+    try {
+      const { cnt } = this.db.prepare('SELECT COUNT(*) as cnt FROM profiles').get() as { cnt: number };
+      return cnt > 0;
+    } catch (error) {
+      console.error("Error checking profiles table, retrying...", error);
+      return false;
+    }
+  };
+
+  let attempt = 0;
+  while (!await checkProfiles() && attempt < MAX_RETRIES) {
+    attempt++;
+    await new Promise(resolve => setTimeout(resolve, DELAY_MS));
+  }
+
+  if (await checkProfiles()) {
+    return;
+  }
+
+  this.runInTransaction(() => {
+    const now = Date.now();
+    const defaultProfileId = 'prof-personal';
+    this.db
+      .prepare(
+        'INSERT INTO profiles (id, name, color, icon, partition, is_default, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
+      )
+      .run(defaultProfileId, 'Personal', '#A3E635', 'user', 'persist:verb-default', now);
+
+    this.seedDefaultWorkspaces(defaultProfileId, now);
+  });
+  const countRow = await this.db
+    .prepare('SELECT COUNT(*) as cnt FROM profiles')
+    .get() as { cnt: number };
+  if (countRow.cnt === 0) {
       this.runInTransaction(() => {
         const now = Date.now();
         const defaultProfileId = 'prof-personal';

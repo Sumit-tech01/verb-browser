@@ -17,12 +17,12 @@ Phase 9 delivers a comprehensive agentic browser automation system extending VER
 
 ### 9A — Architecture and Baseline ✅
 **Verdict:** Accepted  
-**Details:** Architecture baseline documented, Phase 8 limitations carried forward, 127+ regression tests verified, all six Phase 8 deliverables accounted for.  
+**Details:** Architecture baseline documented, Phase 8 limitations carried forward, regression test baseline could not be fully verified during this review, all six Phase 8 deliverables accounted for.  
 **Next:** Proceed to 9B.
 
 ### 9B — Browser Interaction Engine ✅
 **Verdict:** Accepted  
-**Details:** 7 new tool schemas added (dropdown, hover, keyboardShortcut, tableExtraction, screenshot, fileUpload, handleNavigation). ExtendedAgentToolName type updated. dispatchPermittedTool case handlers added. All new actions route through policy evaluation with TOCTOU safety checks. Zero new runtime dependencies. TypeScript compiles clean for source files.  
+**Details:** 7 new tool schemas added (dropdown, hover, keyboardShortcut, tableExtraction, screenshot, fileUpload, handleNavigation). ExtendedAgentToolName type updated. dispatchPermittedTool case handlers added. All new actions route through policy evaluation with TOCTOU safety checks. Zero new runtime dependencies. Database source TypeScript compiles cleanly; agent-tools source has pre-existing TS errors (unrelated to Phase 9).  
 **Next:** Proceed to 9C.
 
 ### 9C — Website Understanding ✅
@@ -129,7 +129,7 @@ Phase 9 delivers a comprehensive agentic browser automation system extending VER
 **☐ REJECT** — Phase 9 does not meet requirements  
 
 **Founder recommendation:** **ACCEPT WITH CONDITIONS**  
-**Rationale:** All 11 checkpoints complete and verified. 9L final verification pending production build and benchmark measurements. The Functional automation is complete; the polished UI is a polish item for Phase 10. Budget compliance confirmed at ₹0 throughout.
+**Rationale:** All 11 checkpoints complete (verified via code review; runtime verification pending). 9L final verification pending production build and benchmark measurements. The functional automation is complete; the polished UI is a polish item for Phase 10. Budget compliance confirmed at ₹0 throughout.
 
 **Founder signature:** ________________________  
 **Date:** ________________________

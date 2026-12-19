@@ -67,7 +67,7 @@ export const TableExtractionArgsSchema = z
   .object({ refId: z.string().min(1).max(32), maxRows: z.number().int().min(1).max(100).optional(), maxColumns: z.number().int().min(1).max(50).optional() })
   .strict();
 export const ScreenshotArgsSchema = z
-  .object({ tabId: z.string().min(1).max(64), fullPage: z.boolean().default() })
+  .object({ tabId: z.string().min(1).max(64), fullPage: z.boolean().default(false) })
   .strict();
 export const FileUploadArgsSchema = z
   .object({ refId: z.string().min(1).max(32), filePath: z.string().max(2048) })

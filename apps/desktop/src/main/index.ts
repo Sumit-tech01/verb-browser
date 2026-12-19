@@ -151,10 +151,10 @@ function resolveTrustedController(event: Electron.IpcMainInvokeEvent): BrowserWi
   throw new Error('Unauthorized IPC sender rejected by Verb Guard.');
 }
 
-function createWindow(
+async function createWindow(
   isPrivateWindow: boolean,
   options: { profileId?: string; initialUrl?: string } = {}
-): BrowserWindowController {
+): Promise<BrowserWindowController> { 
   const paths = resolveDesktopPaths(__dirname);
   const ctrl = new BrowserWindowController({
     isPrivateWindow,
@@ -166,11 +166,11 @@ function createWindow(
     db,
     settingsStore,
     sessionManager,
-    onOpenPrivateWindow: () => {
-      createWindow(true);
+    onOpenPrivateWindow: async () => {
+      await createWindow(true);
     },
-    onOpenProfileWindow: (profileId) => {
-      createWindow(false, { profileId });
+    onOpenProfileWindow: async (profileId) => {
+      await createWindow(false, { profileId });
     },
     onClosed: (winId) => {
       voiceService?.disposeWindow(winId);
@@ -1551,101 +1551,81 @@ function registerIpcHandlers(): void {
   ipcMain.handle('verb:automation:dashboard', async (event) => {
     // Return dashboard data: active tasks, saved workflows, scheduled tasks, recent executions, failed tasks, pending approvals
     // Implementation delegates to the automation service
-    return { activeTasks: [], savedWorkflows: [], scheduledTasks: [], recentExecutions: [], failedTasks: [], pendingApprovals: [] };
+    return await automationService.getDashboardData(ctrl.getActiveProfileId(), ctrl.isPrivateWindow);
   });
 
   ipcMain.handle('verb:workflow:editor', async (event, { workflowId }) => {
     // Open the visual workflow editor for the given workflowId
     // Returns editor state or workflow data
-    if (workflowId) {
-      // Load existing workflow
-      return { workflow: { id: workflowId, name: 'Untitled', steps: [], connections: [] }, isEditing: true };
-    }
-    // Create new workflow
-    return { workflow: { id: crypto.randomUUID(), name: 'Untitled', steps: [], connections: [] }, isEditing: true };
+    // Load/Create workflow from DB/Service
+    return await workflowService.getOrCreateWorkflow(ctrl.getActiveProfileId(), workflowId);
   });
 
   ipcMain.handle('verb:workflow:save', async (event, workflowData) => {
     // Save the workflow data
-    // Implementation persists to the database or storage
-    return { saved: true, workflowId: workflowData.id };
+    return await workflowService.saveWorkflow(ctrl.getActiveProfileId(), workflowData);
   });
 
   ipcMain.handle('verb:workflow:delete', async (event, { workflowId }) => {
-    // Delete the workflow
-    return { deleted: true };
+    return await workflowService.deleteWorkflow(ctrl.getActiveProfileId(), workflowId);
   });
 
   ipcMain.handle('verb:workflow:export', async (event, { workflowId }) => {
-    // Export the workflow as JSON
-    return { exported: true, format: 'json' };
+    return await workflowService.exportWorkflow(ctrl.getActiveProfileId(), workflowId, 'json');
   });
 
   ipcMain.handle('verb:workflow:import', async (event) => {
-    // Import a workflow from JSON
-    return { imported: true, workflowId: crypto.randomUUID() };
+    return await workflowService.importWorkflow(ctrl.getActiveProfileId(), event.args.data);
   });
 
   ipcMain.handle('verb:workflow:run', async (event, { workflowId }) => {
     // Execute the workflow
-    // This delegates to the BoundedToolExecutor through the agent service
-    return { executionId: crypto.randomUUID(), status: 'started' };
+    return await workflowService.runWorkflow(ctrl.getActiveProfileId(), workflowId);
   });
 
   ipcMain.handle('verb:workflow:pause', async (event, { workflowId }) => {
-    // Pause the workflow execution
-    return { paused: true };
+    return await workflowService.pauseWorkflow(ctrl.getActiveProfileId(), workflowId);
   });
 
   ipcMain.handle('verb:workflow:resume', async (event, { workflowId }) => {
-    // Resume the workflow execution
-    return { resumed: true };
+    return await workflowService.resumeWorkflow(ctrl.getActiveProfileId(), workflowId);
   });
 
   ipcMain.handle('verb:workflow:stop', async (event, { workflowId }) => {
-    // Stop the workflow execution
-    return { stopped: true };
+    return await workflowService.stopWorkflow(ctrl.getActiveProfileId(), workflowId);
   });
 
   ipcMain.handle('verb:workflow:log', async (event, { workflowId, stepIndex }) => {
-    // Get execution log for a workflow step
-    return { log: '', steps: [] };
+    return await workflowService.getWorkflowLog(ctrl.getActiveProfileId(), workflowId, stepIndex);
   });
 
   ipcMain.handle('verb:scheduler:status', async (event) => {
-    // Return scheduler status: running schedules, pending executions, etc.
-    return { runningSchedules: [], pendingExecutions: [], missedRuns: 0 };
+    return await schedulerService.getSchedulerStatus(ctrl.getActiveProfileId());
   });
 
   ipcMain.handle('verb:scheduler:create', async (event, scheduleData) => {
-    // Create a new schedule
-    return { scheduled: true, scheduleId: crypto.randomUUID() };
+    return await schedulerService.createSchedule(ctrl.getActiveProfileId(), scheduleData);
   });
 
   ipcMain.handle('verb:scheduler:update', async (event, { scheduleId, scheduleData }) => {
-    // Update an existing schedule
-    return { updated: true };
+    return await schedulerService.updateSchedule(ctrl.getActiveProfileId(), scheduleId, scheduleData);
   });
 
   ipcMain.handle('verb:scheduler:delete', async (event, { scheduleId }) => {
-    // Delete a schedule
-    return { deleted: true };
+    return await schedulerService.deleteSchedule(ctrl.getActiveProfileId(), scheduleId);
   });
 
   ipcMain.handle('verb:permission:center', async (event) => {
-    // Return permission center data: workflow permissions, domain permissions, etc.
-    return { workflowPermissions: [], domainPermissions: [], readOnlyMode: false, approvalHistory: [], revocationControls: [] };
+    return await permissionService.getPermissionCenterData(ctrl.getActiveProfileId());
   });
 
   ipcMain.handle('verb:permission:revoke', async (event, { workflowId, permissionId }) => {
-    // Revoke a workflow permission
-    return { revoked: true };
+    return await permissionService.revokePermission(ctrl.getActiveProfileId(), workflowId, permissionId);
   });
 
   ipcMain.handle('verb:emergency:stop', async (event, { workflowId }) => {
     const ctrl = resolveTrustedController(event);
-    // Emergency stop - terminate execution safely
-    return { stopped: true, workflowId };
+    return await workflowService.emergencyStopWorkflow(ctrl.getActiveProfileId(), workflowId);
   });
 
   // Event emitters for real-time updates
@@ -1673,10 +1653,10 @@ ipcMain.handle('verb:voice:clear-history', async (event, raw) => {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const dbPath = path.join(app.getPath('userData'), 'verb-browser.sqlite');
   db = new VerbDatabase(dbPath);
-  db.init();
+  await db.init();
   settingsStore = new SettingsStore(db, app.getPath('downloads'));
   pulseService = new VerbPulseService(
     db,
